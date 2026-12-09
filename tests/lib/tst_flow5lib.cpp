@@ -1876,6 +1876,7 @@ void TestFlow5Lib::ncritBandClampingAndPolarCopy()
     QCOMPARE(pPolar->NCrit(), 9.0);
     QCOMPARE(pPolar->name(), std::string("T1 polar"));
     globals::deleteObjects();
+}
 
 
 namespace
