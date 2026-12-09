@@ -226,11 +226,14 @@ namespace
                 std::unique_ptr<Foil> pFoil = std::make_unique<Foil>();
                 int iLineError = 0;
                 if(!foil::readFoilFile(d.path.toStdString(), pFoil.get(), iLineError))
+                {
+                    if(iLineError>0)
+                        return fail(QString("foil file %1: line %2 is not a coordinate pair (x y) and is followed by more coordinates")
+                                    .arg(d.path).arg(iLineError));
                     return fail(QString("could not read the foil file %1").arg(d.path));
+                }
                 if(pFoil->nBaseNodes()<4)
                     return fail(QString("foil file %1: expected at least 4 coordinate lines (x y), found %2").arg(d.path).arg(pFoil->nBaseNodes()));
-                if(iLineError>0)
-                    ctx.warnings.append(QString("%1: line %2 is not a coordinate pair and was skipped (e.g. a trailing comment)").arg(d.path).arg(iLineError));
                 // readFoilFile names the foil after the whole path if the first line is a coordinate pair
                 if(pFoil->name()==d.path.toStdString())
                 {
@@ -548,10 +551,9 @@ namespace
             if(!st->bXfoil)
             {
                 // foilrepaneldlg.cpp:216-241: the spline of the foil is repaneled with the bunch amplitude (slider 0..100 -> 0..1).
-                // Foil::rePanel does the same steps on the foil's own spline; initGeometry then refreshes the derived arrays.
+                // Foil::rePanel does the same steps on the foil's own spline and rebuilds the derived arrays.
                 double amp = st->bAmp ? st->amp : pSrc->bunchAmp();
                 if(!pNew->rePanel(st->n, amp)) return QString("could not repanel the foil to %1 nodes").arg(st->n);
-                pNew->initGeometry();
                 payload["method"] = "spline";
                 payload["amplitude"] = amp;
             }

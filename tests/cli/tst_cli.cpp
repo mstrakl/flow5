@@ -341,6 +341,7 @@ class TestCli : public QObject
         void foilNacaTargets();
         void foilGetImportRoundTrip();
         void foilImportNamesAFoilWithoutNameLine();
+        void foilImportTextLines();
         void foilRepanelGivesRequestedNodes();
         void foilSetGivesRequestedValues();
         void foilFlapAngleZeroKeepsGeometry();
@@ -1060,6 +1061,32 @@ void TestCli::foilImportNamesAFoilWithoutNameLine()
     QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
     QCOMPARE(foilOf(r)["name"].toString(), QString("My foil")); // the file's base name, not the full path
     QVERIFY(!r.json["warnings"].toArray().isEmpty());
+}
+
+
+/** A comment after the last coordinate is allowed (Drela's files); a text line between coordinates is refused */
+void TestCli::foilImportTextLines()
+{
+    QString src = path("get.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", src}).json["ok"].toBool());
+    QStringList lines = QString::fromUtf8(fileBytes(src)).split('\n');
+    int nNodes = foilOf(runCli({"foil", "import", m_project, src, "--name", "Ref", "--save", path("ref.fl5")}))["nodes"].toInt();
+    QVERIFY(nNodes>10);
+
+    QString trailing = path("trailing.dat");
+    writeText(trailing, lines.join('\n') + "\nend of file comment\n");
+    CliRun r = runCli({"foil", "import", m_project, trailing, "--name", "T", "--save", path("t.fl5")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["nodes"].toInt(), nNodes);
+
+    QStringList bad = lines;
+    bad.insert(5, "not a point");
+    QString middle = path("middle.dat");
+    writeText(middle, bad.join('\n'));
+    r = runCli({"foil", "import", m_project, middle, "--name", "M", "--save", path("m.fl5")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY2(r.json["error"].toString().contains("line 6"), qPrintable(r.json["error"].toString()));
+    QVERIFY(!QFileInfo::exists(path("m.fl5")));
 }
 
 
