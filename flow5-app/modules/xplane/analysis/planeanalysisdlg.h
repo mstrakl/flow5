@@ -55,6 +55,7 @@ class PlaneAnalysisDlg : public QDialog
         PlaneTask *analyze(Plane *pPlane, PlanePolar *pPlPolar, const std::vector<double> &opplist, const std::vector<T8Opp> &ranges);
         bool isAnalysisRunning() const;
         bool hasErrors() const {return m_bHasErrors;}
+        bool wasCancelled() const {return m_bCancelled;}  /**< true if the last analysis was cancelled */
 
         QSize sizeHint() const override {return QSize(750,375);}
         void showEvent(QShowEvent *pEvent) override;
@@ -106,6 +107,7 @@ class PlaneAnalysisDlg : public QDialog
         QDialogButtonBox *m_pButtonBox;
 
         bool m_bHasErrors;
+        bool m_bCancelled = false;
 
         /** @todo replace with planeopplist.back() */
         PlaneOpp *m_pLastPOpp;

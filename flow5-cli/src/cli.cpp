@@ -60,7 +60,7 @@ namespace
              "results in SI, angles in deg, wind-axes CL/CD, Cl/Cm/Cn about the polar CoG; T8 and LLT are refused; --threads sets the panel solver threads (default: the library's, 1); "
              "--strip-csv writes one row per (point, wing, strip) with the span distribution and the viscous extension columns; "
              "--bl-csv writes the boundary layers captured with --ext bl=1 (XFoil on-the-fly polars only), one row per (point, wing, strip, side, station); "
-             "--ext sets the opt-in viscous extensions (keys sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl; all off by default = upstream results; see meta/doc/viscous_extensions.md); "
+             "--ext sets the opt-in viscous extensions (keys sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, ncrit_band=off|dlr, tu=<percent>|tunnel|calm|thermal|propwash; ncrit_band=dlr also runs the polar at the low and high Ncrit of Tu, stored as the polars \"<polar> Ncrit=<x>\", with a \"band\" per point and CL_lo..Cm_hi CSV columns; all off by default = upstream results; see meta/doc/viscous_extensions.md); "
              "exit 1 if not every value gave a stored point (the points that did are saved)"},
             {"modes", "modes <project.fl5> --plane <plane name> --polar <polar name> [--ctrl <value> | --all] [--csv <file.csv>] [--force]",
              "eigenvalues, modes (short period, phugoid, Dutch roll, roll, spiral as flow5 identifies them), eigenvectors, state matrices and stability derivatives of the stored T7 operating points "

@@ -250,6 +250,7 @@ void PlaneAnalysisDlg::onTaskFinished()
     onOutputMessage(strong);
 
     m_bHasErrors = m_pActiveTask->hasErrors();
+    m_bCancelled = m_pActiveTask->isCancelled();
     m_ppbCloseDialog->setText(tr("Close"));
 
     PlanePolar *pWPolar = m_pActiveTask->planePolar();

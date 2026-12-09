@@ -74,8 +74,10 @@ struct FL5LIB_EXPORT ViscExtOptions
         int m_DecamberMode = 0;             /**< key "decamber"; 0 = upstream virtual twist loop */
         static constexpr int s_DecamberModeMax = 0; /**< the largest implemented decambering mode */
 
-        // item 3: Ncrit/Tu band
-        // (no fields yet)
+        // item 3: Ncrit/Tu band (ncritband.h); run by the drivers (CLI run-polar, GUI analysis) as extra polars
+        enum NcritBandMode {NcritBandOff=0, NcritBandDLR=1};
+        int m_NcritBand = NcritBandOff;     /**< key "ncrit_band" = off|dlr: run the polar again at the DLR Ncrit1(Tu) and Ncrit2(Tu) */
+        double m_Tu_pct = 0.1;              /**< key "tu": free stream turbulence level in PERCENT, > 0, or a preset name; default "calm" */
 
         // item 4: boundary layer capture and visualisation
         bool m_bCaptureBL = false;          /**< key "bl" */

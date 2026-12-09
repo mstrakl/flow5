@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <format>
 
+#include <ncritband.h>
 #include <viscext.h>
 
 
@@ -78,15 +79,18 @@ bool ViscExtOptions::anyActive() const
         || m_bCaptureBL
         || m_bTailWake || m_bTailWakeApply
         || m_bStallDiagnostics
+        || m_NcritBand!=NcritBandOff
         || m_bBodyBL;
 }
 
 
 std::string ViscExtOptions::toString() const
 {
-    return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d}",
+    return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},"
+                       "ncrit_band={},tu={}",
                        int(m_bSweepCorrection), m_DecamberMode, int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
-                       int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL));
+                       int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL),
+                       m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct);
 }
 
 
@@ -137,10 +141,21 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
             allowed = std::format("an integer from 0 to {:d} (0 = upstream virtual twist)", s_DecamberModeMax);
             bOk = parseInt(value, opts.m_DecamberMode) && opts.m_DecamberMode>=0 && opts.m_DecamberMode<=s_DecamberModeMax;
         }
+        else if(key=="ncrit_band")
+        {
+            allowed = "off or dlr";
+            if     (value=="off") opts.m_NcritBand = NcritBandOff;
+            else if(value=="dlr") opts.m_NcritBand = NcritBandDLR;
+            else bOk = false;
+        }
+        else if(key=="tu")
+        {
+            bOk = ncritband::parseTu(value, opts.m_Tu_pct, allowed);
+        }
         else
         {
             error = "viscous extensions: unknown key \"" + key + "\"; "
-                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl";
+                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, ncrit_band, tu";
             return false;
         }
 

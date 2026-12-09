@@ -33,6 +33,7 @@ class QCheckBox;
 class QComboBox;
 class QDialogButtonBox;
 class QDoubleSpinBox;
+class QLabel;
 
 
 /**
@@ -61,12 +62,17 @@ class ViscExtDlg : public QDialog
         static void loadSettings(QSettings &settings);
         static void saveSettings(QSettings &settings);
 
+        /** the Ncrit band shown for the current turbulence level */
+        QString bandText() const;
+
     public slots:
         void accept() override;
 
     private slots:
         void onButton(QAbstractButton *pButton);
         void onEnableControls();
+        void onTuPreset();
+        void onTuValue();
 
     private:
         void setupLayout();
@@ -79,6 +85,10 @@ class ViscExtDlg : public QDialog
         QCheckBox *m_pchStallDiag;
         QDoubleSpinBox *m_pdsbLESPCrit;
         QCheckBox *m_pchBodyBL;
+        QCheckBox *m_pchNcritBand;
+        QComboBox *m_pcbTuPreset;
+        QDoubleSpinBox *m_pdsbTu;
+        QLabel *m_plabBand;
 
         QDialogButtonBox *m_pButtonBox;
 };

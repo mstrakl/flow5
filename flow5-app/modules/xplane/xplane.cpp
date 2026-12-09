@@ -4719,6 +4719,7 @@ void XPlane::onCalculate()
 
     if(m_pCurPlPolar->isPanelMethod())
     {
+        prepareNcritBand(m_pAnalysisControls->oppList(), xranges); // viscous extension item 3; nothing if off
         m_pAnalysisControls->enableAnalyze(false);
         m_pPanelAnalysisDlg->show();
         m_pPanelAnalysisDlg->analyze(m_pCurPlane, m_pCurPlPolar, m_pAnalysisControls->oppList(), xranges);
@@ -4797,6 +4798,8 @@ void XPlane::onFinishAnalysis(PlanePolar *pWPolar)
     MCTriangle::resetNullCount();
 
     emit projectModified();
+
+    launchNextNcritBand(); // viscous extension item 3; nothing if no band polar is queued
 }
 
 

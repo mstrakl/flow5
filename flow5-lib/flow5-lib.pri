@@ -133,6 +133,7 @@ HEADERS += \
     api/vector3d.h \
     api/sweepcorrection.h \
     api/stalldiag.h \
+    api/ncritband.h \
     api/viscext.h \
     api/vortex.h \
     api/vorton.h \
@@ -215,6 +216,7 @@ SOURCES += \
     objects3d/analysis3d/sweepcorrection.cpp \
     objects3d/analysis3d/stabderivatives.cpp \
     objects3d/analysis3d/stalldiag.cpp \
+    objects3d/analysis3d/ncritband.cpp \
     objects3d/analysis3d/viscext.cpp \
     objects3d/analysis3d/wingopp.cpp \
     objects3d/globals/objects_global.cpp \

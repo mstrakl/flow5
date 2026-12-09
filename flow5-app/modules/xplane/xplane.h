@@ -35,6 +35,7 @@
 #include <api/linestyle.h>
 #include <api/utils.h>
 #include <api/optstructures.h>
+#include <api/t8opp.h>
 #include <api/vorton.h>
 
 class Analysis3dCtrls;
@@ -314,6 +315,11 @@ class XPlane : public QObject
         void projectModified();
         void curvesUpdated();
 
+    private:
+        // Ncrit/Tu band, viscous extension item 3 (xplane_ncritband.cpp)
+        void prepareNcritBand(std::vector<double> const &opplist, std::vector<T8Opp> const &ranges);
+        bool launchNextNcritBand();
+
         //____________________Variables______________________________________
         //
 
@@ -343,6 +349,10 @@ class XPlane : public QObject
 
         Plane *m_pCurPlane;          /**< a pointer to the active Plane >*/
         PlanePolar *m_pCurPlPolar;        /**< a pointer to the active WPolar >*/
+
+        std::vector<std::string> m_NcritBandQueue;  /**< names of the Ncrit band polars of the current plane still to run */
+        std::vector<double> m_NcritBandOpps;        /**< operating points of the band runs: those of the polar's run */
+        std::vector<T8Opp> m_NcritBandRanges;
         PlaneOpp *m_pCurPOpp;        /**< a pointer to the active Plane Operating Point, or NULL if none is active; const because only the style can be changed >*/
 
 

@@ -31,6 +31,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 
 #include <QTest>
@@ -40,6 +41,7 @@
 #include <api/flow5-io.h>
 #include <api/foil.h>
 #include <api/llttask.h>
+#include <api/ncritband.h>
 #include <api/objects2d.h>
 #include <api/objects2d_globals.h>
 #include <api/objects3d.h>
@@ -513,6 +515,9 @@ class TestFlow5Lib : public QObject
         void viscExtRefusals();
         void viscExtTaskCopiesTheDefaultAtConstruction();
         void viscExtOffLeavesStripResultsEmpty();
+        void ncritBandCorrelations();
+        void ncritBandPresetsAndParsing();
+        void ncritBandClampingAndPolarCopy();
         void stripExtResizeAndFlags();
         void tailWakeModel();
         void tailWakeOffAndOutputOnlyLeaveResultsUnchanged();
@@ -1192,6 +1197,8 @@ void TestFlow5Lib::viscExtKeyValuesRoundTrip()
     opts.m_bStallDiagnostics = true;
     opts.m_LESPCrit          = 0.1234567;
     opts.m_bBodyBL           = true;
+    opts.m_NcritBand         = ViscExtOptions::NcritBandDLR;
+    opts.m_Tu_pct            = 0.0731;
     QVERIFY(opts.anyActive());
 
     ViscExtOptions read;
@@ -1223,6 +1230,9 @@ void TestFlow5Lib::viscExtParsesEachKey_data()
     QTest::newRow("bodybl")         << "bodybl=1,"         << QString(off).replace("bodybl=0", "bodybl=1");
     QTest::newRow("lesp_crit")      << "lesp_crit=0.35"    << QString(off).replace("lesp_crit=0.2", "lesp_crit=0.35");
     QTest::newRow("decamber")       << "decamber=0"        << off;
+    QTest::newRow("ncrit_band")     << "ncrit_band=dlr"    << QString(off).replace("ncrit_band=off", "ncrit_band=dlr");
+    QTest::newRow("tu preset")      << "tu=thermal"        << QString(off).replace("tu=0.1", "tu=0.5");
+    QTest::newRow("tu value")       << "tu=0.07"           << QString(off).replace("tu=0.1", "tu=0.07");
     QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
 }
 
@@ -1252,6 +1262,10 @@ void TestFlow5Lib::viscExtRefusals_data()
     QTest::newRow("lesp text")       << "lesp_crit=0.2x"  << "key \"lesp_crit\"";
     QTest::newRow("decamber range")  << "decamber=1"      << "key \"decamber\"";
     QTest::newRow("decamber text")   << "decamber=a"      << "key \"decamber\"";
+    QTest::newRow("ncrit_band")      << "ncrit_band=mack" << "key \"ncrit_band\"";
+    QTest::newRow("tu zero")         << "tu=0"            << "key \"tu\"";
+    QTest::newRow("tu negative")     << "tu=-0.1"         << "key \"tu\"";
+    QTest::newRow("tu name")         << "tu=storm"        << "key \"tu\"";
 }
 
 
@@ -1736,6 +1750,112 @@ void TestFlow5Lib::blCaptureOnTheFly()
     }
     qDebug("BL captured on %d of %d strips", nCaptured, nStrips);
     QVERIFY(nCaptured>0);
+void TestFlow5Lib::ncritBandCorrelations()
+{
+    // known values, computed by hand: log10(0.07) = -1.15490, ln(0.0007) = -7.26443
+    constexpr double TOL = 0.005;  // the values are checked to 2 decimals
+    QVERIFY(std::abs(ncritband::ncritDLR1(0.07)-9.267)<TOL);    // 2.13 + 6.18*1.15490
+    QVERIFY(std::abs(ncritband::ncritDLR2(0.07)-12.137)<TOL);   // 5    + 6.18*1.15490
+    QVERIFY(std::abs(ncritband::ncritMack(0.0007)-9.005)<TOL);  // -8.43 + 2.4*7.26443
+    // Tu of 1 %: log10 = 0, the leading constants
+    QVERIFY(std::abs(ncritband::ncritDLR1(1.0)-2.13)<1.e-12);
+    QVERIFY(std::abs(ncritband::ncritDLR2(1.0)-5.0)<1.e-12);
+
+    // the band: DLR values, nominal unchanged, Mack with Tu converted from percent to a fraction
+    ncritband::Band band;
+    std::string err;
+    QVERIFY2(ncritband::computeBand(0.07, 9.0, band, err), err.c_str());
+    QVERIFY(std::abs(band.m_Low-9.267)<TOL);
+    QVERIFY(std::abs(band.m_High-12.137)<TOL);
+    QCOMPARE(band.m_Nominal, 9.0);
+    QVERIFY(std::abs(band.m_Mack-9.005)<TOL);
+    QVERIFY(!band.m_bClamped);
+    QVERIFY(band.m_Message.empty());
+}
+
+
+void TestFlow5Lib::ncritBandPresetsAndParsing()
+{
+    std::vector<std::pair<std::string, double>> const expected = {{"tunnel", 0.05}, {"calm", 0.1}, {"thermal", 0.5}, {"propwash", 2.0}};
+    QVERIFY(ncritband::tuPresets()==expected);
+
+    double Tu_pct = 0.0;
+    std::string err;
+    for(auto const &[name, value] : expected)
+    {
+        QVERIFY2(ncritband::parseTu(name, Tu_pct, err), err.c_str());
+        QCOMPARE(Tu_pct, value);
+        QCOMPARE(ncritband::presetName(value), name);
+    }
+    QVERIFY(ncritband::parseTu("0.25", Tu_pct, err));
+    QCOMPARE(Tu_pct, 0.25);
+    QVERIFY(ncritband::presetName(0.25).empty());
+    for(std::string const bad : {"", "0", "-1", "nan", "inf", "0.1%", "Calm"})
+    {
+        QVERIFY2(!ncritband::parseTu(bad, Tu_pct, err), bad.c_str());
+        QVERIFY(!err.empty());
+    }
+
+    // calm air: Ncrit 8.31 to 11.18
+    ncritband::Band band;
+    QVERIFY(ncritband::computeBand(0.1, 9.0, band, err));
+    QVERIFY(std::abs(band.m_Low-8.31)<1.e-9);
+    QVERIFY(std::abs(band.m_High-11.18)<1.e-9);
+}
+
+
+void TestFlow5Lib::ncritBandClampingAndPolarCopy()
+{
+    std::string err;
+    ncritband::Band band;
+
+    // propeller wash, 2 %: Ncrit1 = 2.13 - 6.18*0.30103 = 0.27 < NCRIT_MIN, clamped; Ncrit2 = 3.14 is not
+    QVERIFY(ncritband::computeBand(2.0, 9.0, band, err));
+    QVERIFY(band.m_bClamped);
+    QCOMPARE(band.m_Low, ncritband::NCRIT_MIN);
+    QVERIFY(std::abs(band.m_High-3.1396)<1.e-3);
+    QVERIFY(band.m_Message.find("clamped")!=std::string::npos);
+
+    // very quiet, 0.005 %: both above NCRIT_MAX (16.35, 19.22), clamped
+    QVERIFY(ncritband::computeBand(0.005, 9.0, band, err));
+    QVERIFY(band.m_bClamped);
+    QCOMPARE(band.m_Low, ncritband::NCRIT_MAX);
+    QCOMPARE(band.m_High, ncritband::NCRIT_MAX);
+
+    // invalid turbulence levels
+    for(double bad : {0.0, -0.1, std::nan(""), std::numeric_limits<double>::infinity()})
+    {
+        QVERIFY(!ncritband::computeBand(bad, 9.0, band, err));
+        QVERIFY(!err.empty());
+    }
+
+    // the band polar: a copy of the definition at another Ncrit; the source is unchanged
+    PlaneXfl *pPlane = fixture::makePlane("Band plane");
+    PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar");
+    pPolar->setVelocity(12.5); // m/s
+    pPolar->setNCrit(9.0);
+
+    QVERIFY(!ncritband::isApplicable(*pPolar, err));   // inviscid
+    QVERIFY(err.find("inviscid")!=std::string::npos);
+    pPolar->setViscous(true);
+    pPolar->setViscInterpolated(true);
+    QVERIFY(!ncritband::isApplicable(*pPolar, err));   // the interpolated lookup ignores Ncrit
+    QVERIFY(err.find("on-the-fly")!=std::string::npos);
+    pPolar->setViscOnTheFly(true);
+    QVERIFY2(ncritband::isApplicable(*pPolar, err), err.c_str());
+
+    QCOMPARE(ncritband::bandPolarName("T1 polar", 8.3119), std::string("T1 polar Ncrit=8.31"));
+    std::unique_ptr<PlanePolar> pBand = ncritband::makeBandPolar(*pPolar, 8.3119);
+    QCOMPARE(pBand->name(), std::string("T1 polar Ncrit=8.31"));
+    QCOMPARE(pBand->planeName(), pPolar->planeName());
+    QCOMPARE(pBand->NCrit(), 8.3119);
+    QCOMPARE(pBand->velocity(), 12.5);
+    QCOMPARE(pBand->type(), pPolar->type());
+    QVERIFY(pBand->isViscOnTheFly());
+    QCOMPARE(pBand->dataSize(), 0);
+    QCOMPARE(pPolar->NCrit(), 9.0);
+    QCOMPARE(pPolar->name(), std::string("T1 polar"));
+    globals::deleteObjects();
 }
 
 

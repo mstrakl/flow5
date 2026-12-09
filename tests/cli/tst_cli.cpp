@@ -377,6 +377,7 @@ class TestCli : public QObject
         void runPolarRefusals();
         void runPolarExtAndStripCsv();
         void runPolarSweepViscous();
+        void runPolarNcritBand();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -1350,6 +1351,110 @@ void TestCli::runPolarSweepViscous()
     QVERIFY(nRows>0);
     QVERIFY(nSwept>0);
     QVERIFY(QFileInfo(csvOn).size()>0);
+}
+
+
+void TestCli::runPolarNcritBand()
+{
+    // the fixture plane with a viscous T1 polar computed with on-the-fly XFoil, one interpolated, one inviscid
+    QString in = path("band.fl5");
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        PlanePolar *pOTF = fixture::makePolar(pPlane, xfl::T1POLAR, "OTF polar");
+        pOTF->setVelocity(10.0); // m/s
+        pOTF->setViscous(true);
+        pOTF->setViscOnTheFly(true);
+        pOTF->setNCrit(9.0);
+        PlanePolar *pInterp = fixture::makePolar(pPlane, xfl::T1POLAR, "Interpolated polar");
+        pInterp->setVelocity(10.0); // m/s
+        pInterp->setViscous(true);
+        pInterp->setViscInterpolated(true);
+        fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar")->setVelocity(10.0); // m/s, inviscid
+        std::string log;
+        QVERIFY2(io::saveProject(in.toStdString(), log), log.c_str());
+        globals::deleteObjects();
+    }
+    QString out = path("band_out.fl5");
+    auto runOf = [&](QString const &polar, QStringList const &more)
+    {
+        return runCli(QStringList{"run-polar", in, "--plane", "Test plane", "--polar", polar, "--values", "2", "--save", out, "--force"} + more);
+    };
+
+    // refusals: bad values are usage errors; interpolated and inviscid polars are refused before anything runs
+    CliRun r = runOf("OTF polar", {"--ext", "ncrit_band=mack"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    r = runOf("OTF polar", {"--ext", "ncrit_band=dlr,tu=storm"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("propwash"), qPrintable(r.json["error"].toString()));
+    r = runOf("Interpolated polar", {"--ext", "ncrit_band=dlr,tu=calm"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY2(r.json["error"].toString().contains("on-the-fly"), qPrintable(r.json["error"].toString()));
+    r = runOf("T1 polar", {"--ext", "ncrit_band=dlr"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY2(r.json["error"].toString().contains("inviscid"), qPrintable(r.json["error"].toString()));
+    QVERIFY(!QFileInfo::exists(out));
+
+    // ncrit_band=off: the CSV of the inviscid polar is byte for byte that of a run without --ext
+    QString csv0 = path("off0.csv"), csv1 = path("off1.csv");
+    r = runOf("T1 polar", {"--csv", csv0});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    r = runOf("T1 polar", {"--csv", csv1, "--ext", "ncrit_band=off,tu=thermal"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!r.json.contains("ncrit_band"));
+    QVERIFY(!fileBytes(csv0).isEmpty());
+    QCOMPARE(fileBytes(csv1), fileBytes(csv0));
+
+    // the band in calm air: Ncrit 8.31 / 9 / 11.18
+    QString csv = path("band.csv");
+    r = runOf("OTF polar", {"--csv", csv, "--ext", "ncrit_band=dlr,tu=calm"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err + QJsonDocument(r.json).toJson()));
+    QJsonObject nb = r.json["ncrit_band"].toObject();
+    QCOMPARE(nb["tu_pct"].toDouble(), 0.1);
+    QCOMPARE(nb["tu_preset"].toString(), QString("calm"));
+    QCOMPARE(nb["polars"].toArray().size(), 2);
+    QJsonArray results = r.json["results"].toArray();
+    QCOMPARE(results.size(), 1);
+    QJsonObject b = results.at(0).toObject()["band"].toObject();
+    QJsonArray ncrit = b["ncrit"].toArray();
+    QVERIFY(std::abs(ncrit.at(0).toDouble()-8.31)<1.e-9);
+    QCOMPARE(ncrit.at(1).toDouble(), 9.0);
+    QVERIFY(std::abs(ncrit.at(2).toDouble()-11.18)<1.e-9);
+    for(QString const c : {"CL", "CD", "Cm"})
+    {
+        QJsonArray a = b[c].toArray();
+        QCOMPARE(a.size(), 3);
+        for(QJsonValue const &v : a) QVERIFY2(v.isDouble() && std::isfinite(v.toDouble()), qPrintable(c+" band value is not a finite number"));
+        QCOMPARE(a.at(1).toDouble(), results.at(0).toObject()[c].toDouble());   // nominal = the polar's own run
+    }
+    // the viscous drag depends on Ncrit: the three values differ. Higher Ncrit usually lowers CD at this Re (~1e5),
+    // but that is not guaranteed (laminar bubbles), so only the difference is asserted.
+    constexpr double CD_DISTINCT_TOL = 1.e-9;  // far below the effect of 1 Ncrit unit on CD (~1e-4), far above rounding
+    QJsonArray cd = b["CD"].toArray();
+    auto distinct = [](double x, double y) {return std::abs(x-y)>CD_DISTINCT_TOL;};
+    QVERIFY2(distinct(cd.at(0).toDouble(), cd.at(1).toDouble()) && distinct(cd.at(1).toDouble(), cd.at(2).toDouble())
+             && distinct(cd.at(0).toDouble(), cd.at(2).toDouble()), qPrintable(QJsonDocument(b).toJson()));
+    qInfo("Ncrit band at alpha 2 deg, CD low/nominal/high: %.6g %.6g %.6g", cd.at(0).toDouble(), cd.at(1).toDouble(), cd.at(2).toDouble());
+
+    // the CSV has the band columns after the usual ones
+    QStringList lines = QString::fromUtf8(fileBytes(csv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 2);
+    QVERIFY2(lines.at(0).endsWith(",outside_foil_polar_range,CL_lo,CL_hi,CD_lo,CD_hi,Cm_lo,Cm_hi"), qPrintable(lines.at(0)));
+    QStringList header = lines.at(0).split(','), row = lines.at(1).split(',');
+    QCOMPARE(row.at(header.indexOf("CD_lo")).toDouble(), cd.at(0).toDouble());
+    QCOMPARE(row.at(header.indexOf("CD_hi")).toDouble(), cd.at(2).toDouble());
+
+    // the saved copy holds the band polars, one point each, at their Ncrit; the source polar keeps its Ncrit
+    QVERIFY(loadInMemory(out));
+    Plane const *pPlane = Objects3d::plane("Test plane");
+    QVERIFY(pPlane);
+    PlanePolar const *pLow  = Objects3d::wPolar(pPlane, "OTF polar Ncrit=8.31");
+    PlanePolar const *pHigh = Objects3d::wPolar(pPlane, "OTF polar Ncrit=11.18");
+    QVERIFY(pLow && pHigh);
+    QVERIFY(std::abs(pLow->NCrit()-8.31)<1.e-9);
+    QVERIFY(std::abs(pHigh->NCrit()-11.18)<1.e-9);
+    QCOMPARE(pLow->dataSize(), 1);
+    QCOMPARE(pHigh->dataSize(), 1);
+    QCOMPARE(Objects3d::wPolar(pPlane, "OTF polar")->NCrit(), 9.0);
 }
 
 

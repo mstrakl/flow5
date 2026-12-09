@@ -41,7 +41,9 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -49,6 +51,7 @@
 #include <QJsonArray>
 #include <QStringList>
 
+#include <api/ncritband.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
 #include <api/panelanalysis.h>
@@ -373,6 +376,95 @@ namespace
     {
         return std::isfinite(v) ? QString::number(v, 'g', 17) : QString();
     }
+
+    /** The task set-up of PlaneAnalysisDlg::analyze(), planeanalysisdlg.cpp:336 */
+    void setupTask(PlaneTask &task, Plane *pPlane, PlanePolar *pPolar, std::vector<double> const &values, ViscExtOptions const &viscExt)
+    {
+        task.setViscExt(viscExt);
+        task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
+        task.setObjects(pPlane, pPolar);
+        task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
+        if(pPolar->isType6())      task.setCtrlOppList(values);
+        else if(pPolar->isType7()) task.setStabOppList(values);
+        else                       task.setOppList(values);
+    }
+
+    /** The log of a task that has run: it queues the messages when nobody reads them */
+    QString takeTaskLog(PlaneTask &task)
+    {
+        QString taskLog;
+        while(!task.m_QueueVPW.empty())
+        {
+            taskLog += QString::fromStdString(task.m_QueueVPW.front().message());
+            task.m_QueueVPW.pop();
+        }
+        return taskLog;
+    }
+
+    /** The results of one Ncrit band run (meta/doc/viscous_extensions.md section 3) */
+    struct BandRun
+    {
+        double ncrit = 0.0;
+        QString polarName;
+        std::vector<double> keys;                  /**< the operating point variable of each stored point */
+        std::vector<std::array<double, 3>> coefs;  /**< CL, CD = CDi+CDv, Cm of each stored point */
+        int nDropped = 0;                          /**< points dropped because a result is NaN or infinite */
+        bool bErrors = false;
+
+        /** @returns CL, CD, Cm at the key, NaN if the band run has no point there */
+        std::array<double, 3> at(double key) const
+        {
+            for(size_t i=0; i<keys.size(); i++)
+                if(std::abs(keys.at(i)-key)<VALUE_MERGE_TOL) return coefs.at(i);
+            return {std::nan(""), std::nan(""), std::nan("")};
+        }
+    };
+
+    /**
+     * Runs a copy of the polar at another Ncrit, stored in the project copy as the polar "<polar> Ncrit=<x>"; a polar of
+     * that name is replaced, with its points. The source polar is not changed.
+     */
+    BandRun runBandPolar(Plane *pPlane, PlanePolar const &source, double ncrit, std::vector<double> const &values,
+                         ViscExtOptions const &viscExt, QString &taskLog, cli::Context &ctx)
+    {
+        std::unique_ptr<PlanePolar> pNew = ncritband::makeBandPolar(source, ncrit);
+        BandRun run;
+        run.ncrit = ncrit;
+        run.polarName = QString::fromStdString(pNew->name());
+
+        PlanePolar *pOld = Objects3d::wPolar(pPlane, pNew->name());
+        if(pOld)
+        {
+            ctx.warnings.append(QString("Ncrit band: the existing polar '%1' and its operating points are replaced").arg(run.polarName));
+            Objects3d::deletePlanePolar(pOld);
+        }
+        PlanePolar *pBand = pNew.release();
+        Objects3d::insertPlanePolar(pBand);   // owned by the object store from here
+        prepareMesh(*pPlane, *pBand);
+
+        PlaneTask task;
+        setupTask(task, pPlane, pBand, values, viscExt);
+        task.setAnalysisStatus(xfl::RUNNING);
+        task.run();
+        taskLog += QString("\n--- Ncrit band run: polar '%1' ---\n").arg(run.polarName) + takeTaskLog(task);
+        run.bErrors = task.hasErrors();
+
+        for(PlaneOpp *pOpp : task.planeOppList())
+        {
+            if(!firstNonFinite(*pOpp, *pBand).isEmpty())
+            {
+                // never saved with a NaN, as the points of the main run
+                run.nDropped++;
+                removePolarRowOf(*pBand, *pOpp);
+                Objects3d::deletePlaneOpp(pOpp);
+                continue;
+            }
+            AeroForces const &af = pOpp->aeroForces();
+            run.keys.push_back(keyOf(*pOpp));
+            run.coefs.push_back({af.CL(), af.CDi()+af.CDv(), af.Cm()});
+        }
+        return run;
+    }
 }
 
 
@@ -456,6 +548,19 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(pPolar->planeName()!=pPlane->name())
         return fail(QString("polar '%1' belongs to plane '%2', not '%3'").arg(polarName, QString::fromStdString(pPolar->planeName()), planeName));
 
+    // Ncrit band: checked before anything runs
+    bool const bBand = viscExt.m_NcritBand!=ViscExtOptions::NcritBandOff;
+    ncritband::Band band;
+    if(bBand)
+    {
+        std::string why;
+        if(!ncritband::isApplicable(*pPolar, why)) return fail(QString::fromStdString(why));
+        if(!ncritband::computeBand(viscExt.m_Tu_pct, pPolar->NCrit(), band, why)) return fail(QString::fromStdString(why));
+        if(band.m_bClamped) ctx.warnings.append(QString::fromStdString(band.m_Message));
+        ctx.err << "Ncrit band at Tu = " << band.m_Tu_pct << " %: low " << band.m_Low << ", nominal " << band.m_Nominal
+                << ", high " << band.m_High << " (Mack " << band.m_Mack << ")\n";
+    }
+
     if(pPlane->isXflType())
     {
         // as XPlane::onCalculate(), xplane.cpp:4742: all the foils of the plane must be in the project
@@ -486,13 +591,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     Task3d::setCancelled(false);
     TriMesh::setCancelled(false);
     PlaneTask task;
-    task.setViscExt(viscExt);
-    task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
-    task.setObjects(pPlane, pPolar);
-    task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
-    if(pPolar->isType6())      task.setCtrlOppList(values);
-    else if(pPolar->isType7()) task.setStabOppList(values);
-    else                       task.setOppList(values);
+    setupTask(task, pPlane, pPolar, values, viscExt);
 
     // PanelAnalysis::s_MaxThreads is global: restored after the run
     if(nThreads>0) PanelAnalysis::setMaxThreadCount(nThreads);
@@ -504,11 +603,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     task.run();
 
     // the log of the task: it queues the messages when nobody reads them, so that it is complete here
-    QString taskLog;
-    while(!task.m_QueueVPW.empty())
+    QString taskLog = takeTaskLog(task);
+
+    // the Ncrit band runs: copies of the polar at the low and high Ncrit, added to the project copy
+    BandRun bandLow, bandHigh;
+    if(bBand)
     {
-        taskLog += QString::fromStdString(task.m_QueueVPW.front().message());
-        task.m_QueueVPW.pop();
+        ctx.err << "running the Ncrit band polars\n";
+        ctx.err.flush();
+        bandLow  = runBandPolar(pPlane, *pPolar, band.m_Low,  values, viscExt, taskLog, ctx);
+        bandHigh = runBandPolar(pPlane, *pPolar, band.m_High, values, viscExt, taskLog, ctx);
+        prepareMesh(*pPlane, *pPolar);   // the plane's meshes as for the main polar again
     }
     double elapsed_s = double(clock.elapsed())/1000.0;
 
@@ -609,6 +714,31 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         if(!pOpp->m_ViscClampSummary.empty()) o["viscous_clamp"] = QString::fromStdString(pOpp->m_ViscClampSummary);
         if(csvRows.isEmpty()) csvHeader << "outside_foil_polar_range";
         row << (bOut ? "1" : "0");
+        if(bBand)
+        {
+            // [low, nominal, high]; null where a band run has no point at this value
+            std::array<double, 3> const lo = bandLow.at(keyOf(*pOpp));
+            std::array<double, 3> const hi = bandHigh.at(keyOf(*pOpp));
+            AeroForces const &af = pOpp->aeroForces();
+            std::array<double, 3> const nom = {af.CL(), af.CDi()+af.CDv(), af.Cm()};
+            auto triple = [](double l, double n, double h)
+            {
+                QJsonArray a;
+                for(double v : {l, n, h}) a.append(std::isfinite(v) ? QJsonValue(v) : QJsonValue(QJsonValue::Null));
+                return a;
+            };
+            QJsonObject b;
+            b["ncrit"] = triple(band.m_Low, band.m_Nominal, band.m_High);
+            b["CL"] = triple(lo[0], nom[0], hi[0]);
+            b["CD"] = triple(lo[1], nom[1], hi[1]);
+            b["Cm"] = triple(lo[2], nom[2], hi[2]);
+            o["band"] = b;
+            if(!std::isfinite(lo[0]) || !std::isfinite(hi[0]))
+                ctx.warnings.append(QString("%1=%2: a Ncrit band run has no converged point here; its band values are null")
+                                    .arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10));
+            if(csvRows.isEmpty()) csvHeader << "CL_lo" << "CL_hi" << "CD_lo" << "CD_hi" << "Cm_lo" << "Cm_hi";
+            row << csvNumber(lo[0]) << csvNumber(hi[0]) << csvNumber(lo[1]) << csvNumber(hi[1]) << csvNumber(lo[2]) << csvNumber(hi[2]);
+        }
         csvRows.append(row.join(','));
         resultsJson.append(o);
         storedKeys.push_back(keyOf(*pOpp));
@@ -650,6 +780,32 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     r.json["variable"] = variable;
     r.json["viscous"] = pPolar->isViscous();
     if(viscExt.anyActive()) r.json["ext"] = QString::fromStdString(viscExt.toString());
+    if(bBand)
+    {
+        QJsonObject b;
+        b["tu_pct"] = band.m_Tu_pct;
+        QString const preset = QString::fromStdString(ncritband::presetName(band.m_Tu_pct));
+        if(!preset.isEmpty()) b["tu_preset"] = preset;
+        b["correlation"] = "DLR (van Ingen 2008, Heintz & Scholz 2023 eqs. 12-13): low = 2.13 - 6.18 log10(Tu%), high = 5 - 6.18 log10(Tu%); nominal = the polar's NCrit";
+        b["ncrit_low"] = band.m_Low;
+        b["ncrit_nominal"] = band.m_Nominal;
+        b["ncrit_high"] = band.m_High;
+        b["ncrit_mack_info"] = band.m_Mack;
+        b["clamped"] = band.m_bClamped;
+        QJsonArray polars;
+        for(BandRun const *pRun : {&bandLow, &bandHigh})
+        {
+            QJsonObject p;
+            p["name"] = pRun->polarName;
+            p["ncrit"] = pRun->ncrit;
+            p["stored"] = int(pRun->keys.size());
+            p["non_finite_dropped"] = pRun->nDropped;
+            p["errors"] = pRun->bErrors;
+            polars.append(p);
+        }
+        b["polars"] = polars;
+        r.json["ncrit_band"] = b;
+    }
     r.json["units"] = UNITS_TEXT;
     r.json["conventions"] = CONVENTIONS_TEXT;
     QJsonArray reqJson;

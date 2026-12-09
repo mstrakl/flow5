@@ -23,6 +23,8 @@ The options are application settings, not part of the analysis definition.
 | `diag` | bool | 0 | 6 Stall diagnostics |
 | `lesp_crit` | number > 0 | 0.2 | 6 Stall diagnostics |
 | `bodybl` | bool | 0 | 9 Body BL |
+| `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band |
+| `tu` | number in percent > 0, or `tunnel`, `calm`, `thermal`, `propwash` | 0.1 (`calm`) | 3 Ncrit/Tu band |
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
 
@@ -129,7 +131,89 @@ Planned.
 
 ## 3 Ncrit/Tu band
 
-Planned.
+The transition of the on-the-fly XFoil calculations uses the e^N criterion with the polar's critical amplification
+factor Ncrit. Ncrit depends on the free stream turbulence Tu, which is rarely known in flight. With the band on, the
+polar is run three times, at the same operating points: at its own Ncrit (nominal, the unchanged analysis), and at the
+low and high Ncrit that a two-value correlation gives for the chosen Tu. At low Reynolds numbers the spread of the
+results is a real uncertainty of the prediction, not numerical noise.
+
+**Correlations** (Tu in the unit shown; Ncrit dimensionless):
+
+| Name | Equation | Tu unit | Source | Use |
+|---|---|---|---|---|
+| DLR low (start of transition) | Ncrit1 = 2.13 - 6.18 log10(Tu) | percent | van Ingen (2008), as given by Heintz & Scholz, *Exp. Fluids* 64:76 (2023), eq. 12, <https://elib.dlr.de/194486/> | band low |
+| DLR high (end of transition) | Ncrit2 = 5 - 6.18 log10(Tu) | percent | same, eq. 13 | band high |
+| Mack | Ncrit = -8.43 - 2.4 ln(Tu) | fraction | XFoil documentation (xfoil_doc.txt) | information only |
+
+The paper does not restate the unit next to eqs. 12-13; percent follows from its wind tunnel Tu of 0.075-0.2 %, which
+it maps to Ncrit of about 7-9 (eq. 14, fig. 10); as a fraction, the same Tu would give Ncrit ~ 20. Check values:
+Tu = 0.07 % gives Ncrit1 = 9.27, Ncrit2 = 12.14 and Mack (Tu = 0.0007) 9.00.
+
+**Presets** (owner-approved assumptions) and their band:
+
+| Preset (`tu=`) | Tu (%) | Ncrit low | Ncrit high | Mack (info) |
+|---|---|---|---|---|
+| `tunnel` (quiet wind tunnel) | 0.05 | 10.17 | 13.04 | 9.81 |
+| `calm` (calm air, default) | 0.1 | 8.31 | 11.18 | 8.15 |
+| `thermal` | 0.5 | 3.99 | 6.86 | 4.29 |
+| `propwash` (propeller wash) | 2.0 | 0.5 (clamped from 0.27) | 3.14 | 0.96 |
+
+**Clamping.** The band values are clamped to [0.5, 14] (`ncritband::NCRIT_MIN/NCRIT_MAX`, ASSUMPTION: the range
+in which XFoil's e^N amplification factor is meaningful; XFoil's documentation gives 4-8 for noisy and 9-14 for quiet
+environments). A clamped band is reported (CLI warning, GUI log).
+
+**Nominal is the polar's Ncrit**, not a correlation value: the band brackets the uncertainty of Tu, it does not
+replace the analysis. For high Tu the nominal Ncrit (often 9) can lie outside [low, high]; the results then show by
+how much the polar's assumption differs from the chosen environment.
+
+**Only for on-the-fly XFoil polars.** A polar with interpolated foil polars is refused (CLI: error, exit 1; GUI: log
+message, the polar is run without the band). Reason: the interpolated lookups (`Objects2d::getPlrPointFromCl`,
+`getPlrPointFromAlpha`, `getZeroLiftAngle`, `getLinearizedPolar`, objects2d.cpp) select the foil polars by foil
+name and type (fixed speed, T1) and then by Reynolds number only; they ignore the foil polars' Ncrit and would mix
+foil polars of different Ncrit if a project had them. A band for interpolated polars needs foil polar meshes at the
+band Ncrit values and an Ncrit filter in these lookups; not implemented. Inviscid polars, LLT and external polars are
+refused too. The polar's other settings are copied unchanged, so a band on a polar with forced transition (XTr < 1)
+only moves the free transition ahead of the trip.
+
+**Band polars.** Each band run is a copy of the polar's definition (`ncritband::makeBandPolar`), named
+`<polar> Ncrit=<value with 2 decimals>` (e.g. `T2-OTF Ncrit=8.31`), with the polar's colour and a dashed line. The
+polar itself is not changed. The band polars are ordinary plane polars: they are saved with the project, show in the
+polar graphs as two extra curves, and can be deleted like any other polar. A band polar of the same name is replaced:
+silently by the CLI (on its copy of the project, with a warning), after a question by the GUI.
+
+**CLI.** `run-polar ... --ext ncrit_band=dlr,tu=calm` (or `tu=0.07`):
+
+- JSON: an `"ncrit_band"` object (`tu_pct`, `tu_preset`, `ncrit_low`, `ncrit_nominal`, `ncrit_high`, `ncrit_mack_info`,
+  `clamped`, the band polars with their stored point counts) and, per result point, `"band": {"ncrit": [lo, nom, hi],
+  "CL": [..], "CD": [..], "Cm": [..]}`; a value is `null` when a band run has no converged point at that value
+  (warning). CD = CDi + CDv as in the `CD` column, Cm about the polar's CoG.
+- CSV: the extra columns `CL_lo, CL_hi, CD_lo, CD_hi, Cm_lo, Cm_hi` after the usual ones, only when the band is on;
+  with `ncrit_band=off` the CSV is unchanged byte for byte.
+- The saved project holds the two band polars with their operating points.
+- Cost: three times the run time of the polar.
+
+**GUI.** *Analysis* → *Viscous extensions...* → *Ncrit / Tu band*: checkbox, preset combo (or custom), Tu in %, and
+the resulting Ncrit low/high (and Mack) shown live. With the band on, *Analyze* on a panel/VLM polar with on-the-fly
+XFoil runs the polar, then the two band polars one after the other, with the same operating points
+(`XPlane::prepareNcritBand`, `launchNextNcritBand`, flow5-app/modules/xplane/xplane_ncritband.cpp). Cancelling an
+analysis skips the band polars not yet run. The analysis window shows the log of the run in progress only.
+
+**Validation.** Lib tests: correlation values (Tu 0.07 % and 1 %, Mack at Tu 0.0007), presets, parsing, clamping,
+band polar copy. CLI test: refusals, `ncrit_band=off` CSV identical to a run without `--ext`, a band run of the fixture
+plane (on-the-fly, alpha 2 deg): finite and distinct CL/CD/Cm at the three Ncrit, CSV columns, band polars in the
+saved project. GUI test: dialog round trip and band label. The GUI analysis chain was not exercised interactively.
+
+Demo (Evis Mk2 0.41, T2 polar with on-the-fly XFoil, NCrit 9, no viscous loop): CL is the same at all Ncrit (the
+T2 polar takes CL from the potential flow; Ncrit acts on CDv and the viscous Cm only). CD - CD(nominal), in drag
+counts (1e-4), at alpha 0 / 4 / 8 deg: calm (8.31 / 11.18) -2.2 / -3.9 / -4.9 and +8.1 / +19.4 / no point
+(XFoil did not converge on three tip strips, Re ~ 6e4, the point was discarded as upstream does); thermal
+(3.99 / 6.86) -2.4 / -13.8 / -9.6 and -5.0 / -10.1 / -12.8. CD is not monotonic in Ncrit here: at these Reynolds
+numbers (~6e4 to 2e5) a longer laminar run also means larger laminar separation bubbles.
+
+**Limitations.** Not for interpolated foil polars (see above). Each band run is a full analysis (no reuse of the
+potential-flow solution). The low/high labels refer to Ncrit, not to the order of the CL/CD values. The correlations
+are for streamwise (Tollmien-Schlichting) transition in low-turbulence flow; they say nothing about bypass transition
+at high Tu (propeller wash), where the band is only indicative.
 
 ## 4 BL visualisation
 
@@ -331,6 +415,9 @@ Approved by the owner on 2026-12-09; each item section gives the details when it
 | Sweep angle Lambda | Local quarter-chord sweep, from the c/4 points of successive strips; degrees |
 | Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n; alternatives and details in section 1 |
 | Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu). ASSUMPTION: Tu in %, to be checked against the paper with item 3 |
+| Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: the scaling of Cd from the normal-section polar is not decided yet; documented with item 1 |
+| Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu), Tu in %: consistent with the tunnel values of Heintz & Scholz 2023 (section 3) |
+| Ncrit band clamping | [0.5, 14]. ASSUMPTION: meaningful range of XFoil's Ncrit |
 | Ncrit from Tu (Mack) | Ncrit = -8.43 - 2.4 ln(Tu), Tu as a fraction |
 | Tu presets | wind tunnel 0.05 %, calm air 0.1 %, thermal 0.5 %, propeller wash 2 % |
 | eta_t | Tail dynamic pressure ratio q_tail / q_inf; output only unless `tailwake_apply=1` |

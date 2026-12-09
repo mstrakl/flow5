@@ -35,6 +35,7 @@
 #include "viscextdlg.h"
 
 #include <api/llttask.h>
+#include <api/ncritband.h>
 #include <api/planetask.h>
 
 namespace
@@ -42,6 +43,9 @@ namespace
     constexpr double LESP_CRIT_MIN = 0.001;  /**< lower bound of the LESP_crit field; the value must be > 0 */
     constexpr double LESP_CRIT_MAX = 10.0;   /**< upper bound of the LESP_crit field; typical values are 0.1 to 0.3 */
     constexpr int    LESP_CRIT_DECIMALS = 3;
+    constexpr double TU_MIN_PCT = 0.001;     /**< lower bound of the Tu field, percent; the value must be > 0 */
+    constexpr double TU_MAX_PCT = 10.0;      /**< upper bound of the Tu field, percent; the band is clamped well before */
+    constexpr int    TU_DECIMALS = 3;
 }
 
 
@@ -85,6 +89,38 @@ void ViscExtDlg::setupLayout()
                                          "with the lift of the foil polars.</p>") + offNote);
             pLayout->addRow(tr("Viscous loop method:"), m_pcbDecamber);
             pDecamberBox->setLayout(pLayout);
+        }
+
+        // item 3
+        QGroupBox *pBandBox = new QGroupBox(tr("Ncrit / Tu band"));
+        {
+            QFormLayout *pLayout = new QFormLayout;
+            m_pchNcritBand = new QCheckBox(tr("Also run the polar at the low and high Ncrit of the turbulence level"));
+            m_pchNcritBand->setToolTip(tr("<p>Each plane analysis of a viscous polar with on-the-fly XFoil calculations "
+                                          "also runs two copies of the polar, named \"&lt;polar&gt; Ncrit=&lt;value&gt;\", "
+                                          "at the Ncrit of the DLR two-value correlation: "
+                                          "low = 2.13 - 6.18 log10(Tu), high = 5 - 6.18 log10(Tu), Tu in %. "
+                                          "The polar graphs then show the band as two extra curves. "
+                                          "The polar itself is not changed.</p>") + offNote);
+            m_pcbTuPreset = new QComboBox;
+            for(auto const &[name, value] : ncritband::tuPresets())
+                m_pcbTuPreset->addItem(QString("%1 (%2 %)").arg(QString::fromStdString(name)).arg(value), value);
+            m_pcbTuPreset->addItem(tr("custom"), -1.0);
+            m_pdsbTu = new QDoubleSpinBox;
+            m_pdsbTu->setDecimals(TU_DECIMALS);
+            m_pdsbTu->setRange(TU_MIN_PCT, TU_MAX_PCT);
+            m_pdsbTu->setSingleStep(0.01);
+            m_pdsbTu->setSuffix(" %");
+            m_pdsbTu->setToolTip(tr("<p>Free stream turbulence level, in percent of the free stream speed.</p>"));
+            m_plabBand = new QLabel;
+            connect(m_pchNcritBand, SIGNAL(clicked(bool)), this, SLOT(onEnableControls()));
+            connect(m_pcbTuPreset, SIGNAL(activated(int)), this, SLOT(onTuPreset()));
+            connect(m_pdsbTu, SIGNAL(valueChanged(double)), this, SLOT(onTuValue()));
+            pLayout->addRow(m_pchNcritBand);
+            pLayout->addRow(tr("Turbulence level:"), m_pcbTuPreset);
+            pLayout->addRow(tr("Tu:"), m_pdsbTu);
+            pLayout->addRow(tr("Ncrit:"), m_plabBand);
+            pBandBox->setLayout(pLayout);
         }
 
         // item 4
@@ -155,6 +191,7 @@ void ViscExtDlg::setupLayout()
         pMainLayout->addWidget(pIntro);
         pMainLayout->addWidget(pSweepBox);
         pMainLayout->addWidget(pDecamberBox);
+        pMainLayout->addWidget(pBandBox);
         pMainLayout->addWidget(pBLBox);
         pMainLayout->addWidget(pTailBox);
         pMainLayout->addWidget(pDiagBox);
@@ -183,6 +220,8 @@ ViscExtOptions ViscExtDlg::options() const
     opts.m_bStallDiagnostics = m_pchStallDiag->isChecked();
     opts.m_LESPCrit          = m_pdsbLESPCrit->value();
     opts.m_bBodyBL           = m_pchBodyBL->isChecked();
+    opts.m_NcritBand         = m_pchNcritBand->isChecked() ? ViscExtOptions::NcritBandDLR : ViscExtOptions::NcritBandOff;
+    opts.m_Tu_pct            = m_pdsbTu->value();
     return opts;
 }
 
@@ -197,6 +236,9 @@ void ViscExtDlg::setOptions(ViscExtOptions const &opts)
     m_pchStallDiag->setChecked(opts.m_bStallDiagnostics);
     m_pdsbLESPCrit->setValue(opts.m_LESPCrit);
     m_pchBodyBL->setChecked(opts.m_bBodyBL);
+    m_pchNcritBand->setChecked(opts.m_NcritBand!=ViscExtOptions::NcritBandOff);
+    m_pdsbTu->setValue(opts.m_Tu_pct);  // updates the preset and the band through onTuValue()
+    onTuValue();
     onEnableControls();
 }
 
@@ -205,6 +247,45 @@ void ViscExtDlg::onEnableControls()
 {
     m_pchTailWakeApply->setEnabled(m_pchTailWake->isChecked());
     m_pdsbLESPCrit->setEnabled(m_pchStallDiag->isChecked());
+    m_pcbTuPreset->setEnabled(m_pchNcritBand->isChecked());
+    m_pdsbTu->setEnabled(m_pchNcritBand->isChecked());
+}
+
+
+void ViscExtDlg::onTuPreset()
+{
+    double const Tu_pct = m_pcbTuPreset->currentData().toDouble();
+    if(Tu_pct>0.0) m_pdsbTu->setValue(Tu_pct); // "custom" keeps the value
+}
+
+
+void ViscExtDlg::onTuValue()
+{
+    // the preset of the value, else "custom"
+    std::string const preset = ncritband::presetName(m_pdsbTu->value());
+    int index = m_pcbTuPreset->count()-1;
+    for(int i=0; i<int(ncritband::tuPresets().size()); i++)
+        if(ncritband::tuPresets().at(i).first==preset) index = i;
+    m_pcbTuPreset->setCurrentIndex(index);
+
+    // the band; the nominal Ncrit is the polar's, not known here
+    ncritband::Band band;
+    std::string err;
+    if(!ncritband::computeBand(m_pdsbTu->value(), 0.0, band, err))
+    {
+        m_plabBand->setText(QString::fromStdString(err));
+        return;
+    }
+    QString text = tr("low %1, high %2 (Mack: %3); nominal = the polar's Ncrit")
+                   .arg(band.m_Low, 0, 'f', 2).arg(band.m_High, 0, 'f', 2).arg(band.m_Mack, 0, 'f', 2);
+    if(band.m_bClamped) text += tr("\nclamped to [%1, %2]").arg(ncritband::NCRIT_MIN).arg(ncritband::NCRIT_MAX);
+    m_plabBand->setText(text);
+}
+
+
+QString ViscExtDlg::bandText() const
+{
+    return m_plabBand->text();
 }
 
 

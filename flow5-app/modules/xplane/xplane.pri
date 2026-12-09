@@ -50,3 +50,4 @@ SOURCES += \
     $$PWD/menus/xplaneactions.cpp \
     $$PWD/menus/xplanemenus.cpp \
     $$PWD/xplane.cpp \
+    $$PWD/xplane_ncritband.cpp \
