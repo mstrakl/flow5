@@ -1597,6 +1597,9 @@ void TestFlow5Lib::sweepAngleOfLLTStations()
     std::vector<double> off0(N+1, 0.0);
     std::vector<double> c0(N+1, 0.0);
     QCOMPARE(sweepcorrection::lltSweep_deg(y, c0, off0, 2), 0.0);
+}
+
+
 void TestFlow5Lib::stripBLFindBubble()
 {
     // synthetic Cf: laminar, separated from x=0.45 to 0.625 (linear crossings), transition at 0.55
@@ -1750,6 +1753,9 @@ void TestFlow5Lib::blCaptureOnTheFly()
     }
     qDebug("BL captured on %d of %d strips", nCaptured, nStrips);
     QVERIFY(nCaptured>0);
+}
+
+
 void TestFlow5Lib::ncritBandCorrelations()
 {
     // known values, computed by hand: log10(0.07) = -1.15490, ln(0.0007) = -7.26443
