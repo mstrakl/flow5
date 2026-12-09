@@ -33,6 +33,7 @@
 #include <objects3d.h>
 #include <objects_global.h>
 #include <planexfl.h>
+#include <node2d.h>
 #include <planepolar.h>
 #include <units.h>
 #include <xml_globals.h>
@@ -90,15 +91,20 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
         writeTextElement("Plane_Name", QString::fromStdString(pPlPolar->planeName()));
 
         writeTheStyle(pPlPolar->theStyle());
-        writeComment("Available analysis types are: FIXEDSPEEDPOLAR, FIXEDLIFTPOLAR, GLIDEPOLAR, CONTROLPOLAR, STABILITYPOLAR, T8POLAR");
+        writeComment("Available analysis types are: FIXEDSPEEDPOLAR, FIXEDLIFTPOLAR, GLIDEPOLAR, FIXEDAOAPOLAR, BETAPOLAR, CONTROLPOLAR, STABILITYPOLAR, T8POLAR");
         writeTextElement("Type",                 xml::polarType(pPlPolar->type()));
         writeComment("Available methods are: LLT, VLM1, VLM2, QUADS, TRIUNIFORM, TRILINEAR");
         writeTextElement("Method",               xml::analysisMethod(pPlPolar->analysisMethod()));
         writeTextElement("Include_Fuse_Moments", pPlPolar->bFuseMi()            ? "true" : "false");
+        writeTextElement("Include_WingTip_Moments", pPlPolar->bWingTipMi()      ? "true" : "false");
         writeTextElement("Thin_Surfaces",        pPlPolar->bThinSurfaces()      ? "true" : "false");
         writeTextElement("Ground_Effect",        pPlPolar->bGroundEffect()      ? "true" : "false");
         writeTextElement("Free_Surface",         pPlPolar->bFreeSurfaceEffect() ? "true" : "false");
         writeTextElement("Ground_Height",        fullPrecision(pPlPolar->groundHeight()*Units::mtoUnit()));
+        writeTextElement("Trefftz_Plane",        pPlPolar->bTrefftz()           ? "true" : "false");
+        writeTextElement("Ignore_Body_Panels",   pPlPolar->bIgnoreBodyPanels()  ? "true" : "false");
+        writeComment("Available boundary conditions are: DIRICHLET, NEUMANN");
+        writeTextElement("Boundary_Condition",   xml::boundaryCondition(pPlPolar->boundaryCondition()));
 
         writeWakeData(*pPlPolar);
 
@@ -127,48 +133,76 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
             writeTextElement("XTrTop",  fullPrecision(pPlPolar->XTrTop()));
             writeTextElement("XTrBot",  fullPrecision(pPlPolar->XTrBot()));
             writeTextElement("TransAtHinge", pPlPolar->bTransAtHinge() ? "true" : "false");
+            writeTextElement("Viscous_Loop", pPlPolar->bViscousLoop() ? "true" : "false");
         }
         writeEndElement();
 
         writeStartElement("Fuselage_Drag");
         {
             writeTextElement("Friction_Drag", pPlPolar->hasFuseDrag()? "true" : "false");
-            writeComment("Set the field Friction_drag_method to either KARMAN-SCHOENHERR or PRANDTL-SCHLICHTING");
-            if(pPlPolar->fuseDragMethod()==PlanePolar::KARMANSCHOENHERR) writeTextElement("Friction_Drag_Method", "Karman-Schoenherr");
-            else                                                    writeTextElement("Friction_Drag_Method", "Prandtl-Schlichting");
+            writeComment("Set the field Friction_drag_method to either KARMAN-SCHOENHERR, PRANDTL-SCHLICHTING or MANUAL; "
+                         "Custom_Cf is the friction coefficient used with the MANUAL method");
+            switch(pPlPolar->fuseDragMethod())
+            {
+                case PlanePolar::KARMANSCHOENHERR:  writeTextElement("Friction_Drag_Method", "Karman-Schoenherr");  break;
+                case PlanePolar::PRANDTLSCHLICHTING:writeTextElement("Friction_Drag_Method", "Prandtl-Schlichting");break;
+                case PlanePolar::MANUALFUSECF:      writeTextElement("Friction_Drag_Method", "Manual");             break;
+            }
+            writeTextElement("Custom_Cf", fullPrecision(pPlPolar->customFuseCf()));
         }
         writeEndElement();
 
-        if(pPlPolar->hasExtraDrag()) writeExtraDrag(pPlPolar->extraDragList());
+        if(pPlPolar->extraDragCount()>0) writeExtraDrag(pPlPolar->extraDragList());
+
+        writeStartElement("AVL_Drag");
+        {
+            writeComment("Parabolic drag polar defined by control points: each Point is listed as CD, CL");
+            writeTextElement("Active", pPlPolar->bAVLDrag() ? "true" : "false");
+            for(int ip=0; ip<pPlPolar->AVLSpline().ctrlPointCount(); ip++)
+            {
+                Node2d const &pt = pPlPolar->AVLSpline().controlPoint(ip);
+                writeTextElement("Point", fullPrecision(pt.x) + ", " + fullPrecision(pt.y));
+            }
+        }
+        writeEndElement();
 
         writeTextElement("Use_plane_inertia",  pPlPolar->bAutoInertia() ? "true" : "false");
 
         writeComment("The inertia fields are used only if Use_plane_inertia is set to false");
         writeWPolarInertia(pPlPolar);
 
-        if(pPlPolar->isFixedSpeedPolar() || pPlPolar->isBetaPolar())
-        {
-            writeTextElement("Fixed_Velocity",     fullPrecision(pPlPolar->velocity()*Units::mstoUnit()));
-        }
-        if(pPlPolar->isBetaPolar())
-        {
-            writeTextElement("Fixed_AOA",          fullPrecision(pPlPolar->alphaSpec()));
-        }
+        // the specified operating point; written for all the types, since they are all part of the analysis definition
+        writeTextElement("Fixed_Velocity",     fullPrecision(pPlPolar->velocity()*Units::mstoUnit()));
+        writeTextElement("Fixed_AOA",          fullPrecision(pPlPolar->alphaSpec()));
+        writeTextElement("Fixed_Beta",         fullPrecision(pPlPolar->betaSpec()));
+        writeTextElement("Fixed_Phi",          fullPrecision(pPlPolar->phi()));
 
-        if(pPlPolar->isStabilityPolar())
+        writeStartElement("T7_Options");
         {
-            if(pPlPolar->nAVLCtrls()>=0)
+            writeTextElement("Alpha_Dot_Derivatives", pPlPolar->bAlphaDotDerivatives() ? "true" : "false");
+            writeComment("Available downwash methods are: PANEL, DATCOM");
+            writeTextElement("Downwash_Method",       pPlPolar->downwashMethod()==PlanePolar::DATCOMDOWNWASH ? "DATCOM" : "PANEL");
+            writeTextElement("Regularized_Wake",      pPlPolar->bRegularizedWake() ? "true" : "false");
+        }
+        writeEndElement();
+
+        {
+            if(pPlPolar->nAVLCtrls()>0)
             {
                 writeStartElement("AVL_controls");
                 {
                     strange = QString("For each AVL-type control, specify the name and the list of gains separatetd by spaces;"
-                                      "the gain values should be listed in the same order as they appear in the GUI's editor");
+                                      "the gain values should be listed in the same order as they appear in the GUI's editor. "
+                                      "The optional attribute effectiveness of a Control multiplies its control derivatives; the default is 1");
                     writeComment(strange);
                     for(int ie=0; ie<pPlPolar->nAVLCtrls(); ie++)
                     {
                         AngleControl const &ctrl = pPlPolar->AVLCtrl(ie);
                         writeStartElement("Control");
                         {
+                            // an attribute, not an element: readers of older versions skip the attributes they do not know,
+                            // whereas they would stop reading the polar at an unknown element inside a Control
+                            writeAttribute("effectiveness", fullPrecision(ctrl.effectiveness()));
                             writeTextElement("Name", QString::fromStdString(ctrl.name()));
                             strange.clear();
                             for(int ic=0; ic<ctrl.nValues(); ic++)
@@ -185,7 +219,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
         }
 
 
-        if(pPlPolar->isType123458() || pPlPolar->isType7())
+        if(pPlPolar->nFlapCtrls()>0)
         {
             writeStartElement("Flap_settings");
             {
@@ -195,6 +229,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                     AngleControl const &ac = pPlPolar->flapCtrls(iwing);
                     writeStartElement(QString::asprintf("Wing_%d", iwing+1));
                     {
+                        if(ac.name().length()) writeTextElement("Name", QString::fromStdString(ac.name()));
                         for(int k=0; k<ac.nValues(); k++)
                         {
                             str = fullPrecision(ac.value(k));
@@ -220,6 +255,8 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                 writeTextElement("Alpha",  str);
                 str = rangeText(pPlPolar->m_OperatingRange.at(2).ctrlMin(), pPlPolar->m_OperatingRange.at(2).ctrlMax());
                 writeTextElement("Beta",  str);
+                str = rangeText(pPlPolar->m_OperatingRange.at(3).ctrlMin(), pPlPolar->m_OperatingRange.at(3).ctrlMax());
+                writeTextElement("Phi",  str);
             }
             writeEndElement();
 
@@ -247,7 +284,10 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                         {
                             QString str;
                             str = rangeText(pPlPolar->angleRange(iw, c).ctrlMin(), pPlPolar->angleRange(iw, c).ctrlMax());
-                            writeTextElement(QString::fromUtf8("Range_%1").arg(c), str);
+                            writeStartElement(QString::fromUtf8("Range_%1").arg(c));
+                            writeAttribute("name", QString::fromStdString(pPlPolar->angleRange(iw, c).name()));
+                            writeCharacters(str);
+                            writeEndElement();
                         }
                     }
                     writeEndElement();

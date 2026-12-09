@@ -30,6 +30,7 @@
 
 
 
+#include <bspline.h>
 #include <objects_global.h>
 #include <planepolar.h>
 #include <xmlplanepolarreader.h>
@@ -110,6 +111,7 @@ bool XmlPlanePolarReader::readXMLPolarFile()
 
 void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, double areaunit, double massunit, double velocityunit, double inertiaunit)
 {
+    double val = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement())
     {
         if (name().toString().compare(QString("polar_name"), Qt::CaseInsensitive) ==0)
@@ -128,7 +130,8 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
         }
         else if (name().toString().compare(QString("type"), Qt::CaseInsensitive) ==0)
         {
-            pPlPolar->setType(xml::polarType(readElementText()));
+            xfl::enumPolarType polarType = xfl::T1POLAR;
+            if(readPolarType(polarType)) pPlPolar->setType(polarType);
         }
         else if (name().toString().compare(QString("method"), Qt::CaseInsensitive)==0)
         {
@@ -137,6 +140,10 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
         else if (name().compare(QString("Include_Fuse_Moments"), Qt::CaseInsensitive)==0)
         {
             pPlPolar->setIncludeFuseMi(xml::stringToBool(readElementText()));
+        }
+        else if (name().compare(QString("Include_WingTip_Moments"), Qt::CaseInsensitive)==0)
+        {
+            pPlPolar->setIncludeWingTipMi(xml::stringToBool(readElementText()));
         }
         else if (name().compare(QString("Thin_Surfaces"), Qt::CaseInsensitive)==0)
         {
@@ -152,22 +159,51 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
         }
         else if (name().compare(QString("Ground_Height"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setGroundHeight(readElementText().toDouble()*lengthunit); /** @todo min and max */
+            if(readDouble(val)) pPlPolar->setGroundHeight(val*lengthunit); /** @todo min and max */
+        }
+        else if (name().compare(QString("Trefftz_Plane"), Qt::CaseInsensitive)==0)
+        {
+            pPlPolar->setTrefftz(xml::stringToBool(readElementText()));
+        }
+        else if (name().compare(QString("Ignore_Body_Panels"), Qt::CaseInsensitive)==0)
+        {
+            pPlPolar->setIgnoreBodyPanels(xml::stringToBool(readElementText()));
+        }
+        else if (name().compare(QString("Boundary_Condition"), Qt::CaseInsensitive)==0)
+        {
+            QString tag = name().toString();
+            QString strange = readElementText().trimmed();
+            if     (strange.compare("DIRICHLET", Qt::CaseInsensitive)==0) pPlPolar->setBoundaryCondition(xfl::DIRICHLET);
+            else if(strange.compare("NEUMANN",   Qt::CaseInsensitive)==0) pPlPolar->setBoundaryCondition(xfl::NEUMANN);
+            else if(strange.length()) raiseError(QString("Unknown boundary condition \"%1\" in element <%2>; the accepted values are: DIRICHLET, NEUMANN").arg(strange, tag));
         }
         else if (name().compare(QString("Fluid"), Qt::CaseInsensitive)==0)
         {
-            double nu(0), rho(0);
+            double nu = pPlPolar->viscosity();
+            double rho = pPlPolar->density();
             readFluidData(nu, rho);
             pPlPolar->setViscosity(nu);
             pPlPolar->setDensity(rho);
         }
         else if (name().compare(QString("Fixed_Velocity"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setVelocity(readElementText().toDouble()*velocityunit);
+            if(readDouble(val)) pPlPolar->setVelocity(val*velocityunit);
         }
         else if (name().compare(QString("Fixed_AOA"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setAlphaSpec(readElementText().toDouble());
+            if(readDouble(val)) pPlPolar->setAlphaSpec(val);
+        }
+        else if (name().compare(QString("Fixed_Beta"), Qt::CaseInsensitive)==0)
+        {
+            if(readDouble(val)) pPlPolar->setBetaSpec(val);
+        }
+        else if (name().compare(QString("Fixed_Phi"), Qt::CaseInsensitive)==0)
+        {
+            if(readDouble(val)) pPlPolar->setPhiSpec(val);
+        }
+        else if (name().compare(QString("T7_Options"), Qt::CaseInsensitive)==0)
+        {
+            readT7Options();
         }
         else if (name().compare(QString("Wake"), Qt::CaseInsensitive)==0)
         {
@@ -186,6 +222,10 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
             std::vector<ExtraDrag> extra;
             readExtraDrag(extra, areaunit);
             pPlPolar->setExtraDrag(extra);
+        }
+        else if (name().compare(QString("AVL_Drag"), Qt::CaseInsensitive)==0)
+        {
+            readAVLDrag();
         }
         else if (name().compare(QString("Use_plane_inertia"), Qt::CaseInsensitive)==0)
         {
@@ -236,6 +276,7 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
 
 void XmlPlanePolarReader::readReferenceDimensions(double lengthunit, double areaunit)
 {
+    double val = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
         if (name().compare(QString("Reference_Dimensions"), Qt::CaseInsensitive)==0)
@@ -244,15 +285,15 @@ void XmlPlanePolarReader::readReferenceDimensions(double lengthunit, double area
         }
         else if (name().compare(QString("Reference_Area"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setReferenceArea(readElementText().toDouble()*areaunit);
+            if(readDouble(val)) m_pPlPolar->setReferenceArea(val*areaunit);
         }
         else if (name().compare(QString("Reference_Span_Length"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setReferenceSpanLength(readElementText().toDouble()*lengthunit);
+            if(readDouble(val)) m_pPlPolar->setReferenceSpanLength(val*lengthunit);
         }
         else if (name().compare(QString("Reference_Chord_Length"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setReferenceChordLength(readElementText().toDouble()*lengthunit);
+            if(readDouble(val)) m_pPlPolar->setReferenceChordLength(val*lengthunit);
         }
         else if (name().compare(QString("Include_Other_Wing_Area"), Qt::CaseInsensitive)==0)
         {
@@ -264,9 +305,74 @@ void XmlPlanePolarReader::readReferenceDimensions(double lengthunit, double area
 }
 
 
+void XmlPlanePolarReader::readT7Options()
+{
+    while(!atEnd() && !hasError() && readNextStartElement() )
+    {
+        if (name().compare(QString("Alpha_Dot_Derivatives"), Qt::CaseInsensitive)==0)
+        {
+            m_pPlPolar->setAlphaDotDerivatives(xml::stringToBool(readElementText()));
+        }
+        else if (name().compare(QString("Downwash_Method"), Qt::CaseInsensitive)==0)
+        {
+            QString tag = name().toString();
+            QString strange = readElementText().trimmed();
+            if     (strange.compare("PANEL",  Qt::CaseInsensitive)==0) m_pPlPolar->setDownwashMethod(PlanePolar::PANELDOWNWASH);
+            else if(strange.compare("DATCOM", Qt::CaseInsensitive)==0) m_pPlPolar->setDownwashMethod(PlanePolar::DATCOMDOWNWASH);
+            else if(strange.length()) raiseError(QString("Unknown downwash method \"%1\" in element <%2>; the accepted values are: PANEL, DATCOM").arg(strange, tag));
+        }
+        else if (name().compare(QString("Regularized_Wake"), Qt::CaseInsensitive)==0)
+        {
+            m_pPlPolar->setRegularizedWake(xml::stringToBool(readElementText()));
+        }
+        else
+            skipCurrentElement();
+    }
+}
+
+
+void XmlPlanePolarReader::readAVLDrag()
+{
+    bool bActive = m_pPlPolar->bAVLDrag();
+    std::vector<Vector2d> points; // CD, CL
+    while(!atEnd() && !hasError() && readNextStartElement() )
+    {
+        if (name().compare(QString("Active"), Qt::CaseInsensitive)==0)
+        {
+            bActive = xml::stringToBool(readElementText());
+        }
+        else if (name().compare(QString("Point"), Qt::CaseInsensitive)==0)
+        {
+            QString tag = name().toString();
+            std::vector<double> coords;
+            if(!readDoubleList(coords)) return;
+            if(coords.size()!=2)
+            {
+                raiseError(QString("Malformed element <%1>: expected \"CD, CL\", found %2 numbers").arg(tag).arg(coords.size()));
+                return;
+            }
+            points.push_back(Vector2d(coords.at(0), coords.at(1)));
+        }
+        else
+            skipCurrentElement();
+    }
+    if(hasError()) return;
+
+    BSpline spline;
+    spline.duplicate(m_pPlPolar->AVLSpline());
+    if(points.size())
+    {
+        spline.clearControlPoints();
+        for(Vector2d const &pt : points) spline.appendControlPoint(pt.x, pt.y);
+    }
+    m_pPlPolar->setAVLDrag(bActive, spline);
+}
+
+
 void XmlPlanePolarReader::readFlapSettings()
 {
     m_pPlPolar->clearFlapCtrls();
+    double theta = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement())
     {
         QString tag = name().toString();
@@ -276,11 +382,13 @@ void XmlPlanePolarReader::readFlapSettings()
             while(!atEnd() && !hasError() && readNextStartElement() )
             {
                 QString strange = name().toString();
-                if(strange.contains("flap", Qt::CaseInsensitive))
+                if(strange.compare("name", Qt::CaseInsensitive)==0)
                 {
-                    QString strange(readElementText().simplified());
-                    double theta = strange.toDouble();
-                    ac.addValue(theta);
+                    ac.setName(readElementText().toStdString());
+                }
+                else if(strange.contains("flap", Qt::CaseInsensitive))
+                {
+                    if(readDouble(theta)) ac.addValue(theta);
                 }
                 else
                     skipCurrentElement();
@@ -300,6 +408,13 @@ void XmlPlanePolarReader::readAVLControls()
         if(name().toString().compare("control", Qt::CaseInsensitive)==0)
         {
             AngleControl avlc;
+            QString strEta = attributes().value("effectiveness").toString().trimmed();
+            if(strEta.length())
+            {
+                double eta = 1.0;
+                if(!parseNumber("Control effectiveness", strEta, eta)) return;
+                avlc.setEffectiveness(eta);
+            }
             while(!atEnd() && !hasError() && readNextStartElement() )
             {
                 if(name().toString().compare("name", Qt::CaseInsensitive)==0)
@@ -308,16 +423,15 @@ void XmlPlanePolarReader::readAVLControls()
                 }
                 else if(name().toString().compare("gains", Qt::CaseInsensitive)==0)
                 {
-                    QString strange(readElementText().simplified());
-                    QStringList fields = strange.split(" ");
-                    avlc.resizeValues(fields.count());
-                    for(int ic=0; ic<fields.count(); ic++)
+                    std::vector<double> gains;
+                    if(readDoubleList(gains))
                     {
-                        bool bOK = false;
-                        double gain = fields.at(ic).toDouble(&bOK);
-                        if(bOK) avlc.setValue(ic, gain);
+                        avlc.resizeValues(int(gains.size()));
+                        for(int ic=0; ic<int(gains.size()); ic++) avlc.setValue(ic, gains.at(ic));
                     }
                 }
+                else
+                    skipCurrentElement();
             }
             m_pPlPolar->addAVLControl(avlc);
         }
@@ -327,57 +441,35 @@ void XmlPlanePolarReader::readAVLControls()
 }
 
 
+/** Reads a "min max" range; an empty element keeps the default range. A single value is the minimum. */
+bool XmlPlanePolarReader::readCtrlRange(std::string const &ctrlname, double unit, CtrlRange &range)
+{
+    std::vector<double> list;
+    if(!readDoubleList(list)) return false;
+    if(list.empty()) return false;
+
+    double cmin = list.at(0)*unit;
+    double cmax = list.size()>=2 ? list.at(1)*unit : 0.0;
+    range = CtrlRange(ctrlname, cmin, cmax);
+    return true;
+}
+
+
 void XmlPlanePolarReader::readInertiaRange(double lengthunit, double massunit)
 {
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
-        double cmin=0.0, cmax=0.0;
-        std::string ctrlname;
-
         if(name().toString().compare("Mass", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "Mass";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble()*massunit;
-                cmax = ctrllist.at(1).toDouble()*massunit;
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble()*massunit;
-            }
-            m_pPlPolar->m_InertiaRange[0] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("Mass", massunit, m_pPlPolar->m_InertiaRange[0]);
         }
         else if(name().toString().compare("CoG_x", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "CoG_x";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble()*lengthunit;
-                cmax = ctrllist.at(1).toDouble()*lengthunit;
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble()*lengthunit;
-            }
-            m_pPlPolar->m_InertiaRange[1] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("CoG_x", lengthunit, m_pPlPolar->m_InertiaRange[1]);
         }
         else if(name().toString().compare("CoG_z", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "CoG_z";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble()*lengthunit;
-                cmax = ctrllist.at(1).toDouble()*lengthunit;
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble()*lengthunit;
-            }
-            m_pPlPolar->m_InertiaRange[2] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("CoG_z", lengthunit, m_pPlPolar->m_InertiaRange[2]);
         }
         else
             skipCurrentElement();
@@ -392,37 +484,28 @@ void XmlPlanePolarReader::readAngleRange()
     {
         if(name().left(5).toString().compare("wing_", Qt::CaseInsensitive)==0)
         {
-            int index = name().right(1).toInt();
             m_pPlPolar->m_AngleRange.push_back({});
-            Q_ASSERT(index==int(m_pPlPolar->m_AngleRange.size())-1);
+            std::vector<CtrlRange> &wingRanges = m_pPlPolar->m_AngleRange.back();
             while(!atEnd() && !hasError() && readNextStartElement() )
             {
-                double cmin=0.0, cmax=0.0;
-                std::string ctrlname;
-
                 if(name().left(6).toString().compare("Range_", Qt::CaseInsensitive)==0)
                 {
-                    m_pPlPolar->m_AngleRange[index].push_back({});
-                    ctrlname = name().toString().toStdString();
-                    QStringList ctrllist = readElementText().simplified().split(" ");
+                    // the name written in the attribute is the control's label; the element's name is the fallback of older files
+                    std::string ctrlname = name().toString().toStdString();
+                    QString label = attributes().value("name").toString();
+                    if(label.length()) ctrlname = label.toStdString();
 
-                    if(ctrllist.length()>=2)
-                    {
-                        cmin = ctrllist.at(0).toDouble();
-                        cmax = ctrllist.at(1).toDouble();
-                    }
-                    else if(ctrllist.length()==1)
-                    {
-                        cmin = ctrllist.at(0).toDouble();
-                    }
-                    m_pPlPolar->m_AngleRange[index].back() = CtrlRange(ctrlname, cmin, cmax);
+                    CtrlRange range(ctrlname, 0.0, 0.0);
+                    readCtrlRange(ctrlname, 1.0, range);
+                    wingRanges.push_back(range);
                 }
                 else
                     skipCurrentElement();
             }
         }
+        else
+            skipCurrentElement();
     }
-
 }
 
 
@@ -430,71 +513,25 @@ void XmlPlanePolarReader::readOperatingRange(double velocityunit)
 {
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
-        double cmin=0.0, cmax=0.0;
-        std::string ctrlname;
-
         if(name().toString().compare("Adjusted_velocity", Qt::CaseInsensitive)==0)
         {
             m_pPlPolar->setAdjustedVelocity(xml::stringToBool(readElementText()));
         }
         else if (name().toString().compare("Velocity", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "Velocity";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble()*velocityunit;
-                cmax = ctrllist.at(1).toDouble()*velocityunit;
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble()*velocityunit;
-            }
-            m_pPlPolar->m_OperatingRange[0] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("Velocity", velocityunit, m_pPlPolar->m_OperatingRange[0]);
         }
         else if(name().toString().compare("alpha", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "Alpha";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble();
-                cmax = ctrllist.at(1).toDouble();
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble();
-            }
-            m_pPlPolar->m_OperatingRange[1] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("Alpha", 1.0, m_pPlPolar->m_OperatingRange[1]);
         }
         else if(name().toString().compare("Beta", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "Beta";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble();
-                cmax = ctrllist.at(1).toDouble();
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble();
-            }
-            m_pPlPolar->m_OperatingRange[2] = CtrlRange(ctrlname, cmin, cmax);
+            readCtrlRange("Beta", 1.0, m_pPlPolar->m_OperatingRange[2]);
         }
         else if(name().toString().compare("Phi", Qt::CaseInsensitive)==0)
         {
-            ctrlname = "Phi";
-            QStringList ctrllist = readElementText().simplified().split(" ");
-            if(ctrllist.length()>=2)
-            {
-                cmin = ctrllist.at(0).toDouble();
-                cmax = ctrllist.at(1).toDouble();
-            }
-            else if(ctrllist.length()==1)
-            {
-                cmin = ctrllist.at(0).toDouble();
-            }
+            readCtrlRange("Phi", 1.0, m_pPlPolar->m_OperatingRange[3]);
         }
         else
             skipCurrentElement();
@@ -504,6 +541,7 @@ void XmlPlanePolarReader::readOperatingRange(double velocityunit)
 
 void XmlPlanePolarReader::readViscosity()
 {
+    double val = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
         if (name().compare(QString("Is_Viscous_Analysis"), Qt::CaseInsensitive)==0)
@@ -520,19 +558,23 @@ void XmlPlanePolarReader::readViscosity()
         }
         else if (name().compare(QString("NCrit"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setNCrit(readElementText().toDouble());
+            if(readDouble(val)) m_pPlPolar->setNCrit(val);
         }
         else if (name().compare(QString("XTrTop"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setXTrTop(readElementText().toDouble());
+            if(readDouble(val)) m_pPlPolar->setXTrTop(val);
         }
         else if (name().compare(QString("XTrBot"), Qt::CaseInsensitive)==0)
         {
-            m_pPlPolar->setXTrBot(readElementText().toDouble());
-        }       
+            if(readDouble(val)) m_pPlPolar->setXTrBot(val);
+        }
         else if (name().compare(QString("TransAtHinge"), Qt::CaseInsensitive)==0)
         {
             m_pPlPolar->setTransAtHinge(xml::stringToBool(readElementText()));
+        }
+        else if (name().compare(QString("Viscous_Loop"), Qt::CaseInsensitive)==0)
+        {
+            m_pPlPolar->setViscousLoop(xml::stringToBool(readElementText()));
         }
         else
             skipCurrentElement();
@@ -542,6 +584,7 @@ void XmlPlanePolarReader::readViscosity()
 
 void XmlPlanePolarReader::readFuselageDrag()
 {
+    double val = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
         if (name().compare(QString("Friction_Drag"), Qt::CaseInsensitive)==0)
@@ -550,20 +593,17 @@ void XmlPlanePolarReader::readFuselageDrag()
         }
         else if (name().compare(QString("Friction_Drag_Method"), Qt::CaseInsensitive)==0)
         {
-            QString strange = readElementText();
-            int index = strange.indexOf("Karman", Qt::CaseInsensitive);
-            if (index>=0)
-            {
-                m_pPlPolar->setFuseDragMethod(PlanePolar::KARMANSCHOENHERR);
-            }
-            else
-            {
-                int index = strange.indexOf("Prandtl", Qt::CaseInsensitive);
-                if (index>=0)
-                {
-                    m_pPlPolar->setFuseDragMethod(PlanePolar::PRANDTLSCHLICHTING);
-                }
-            }
+            QString tag = name().toString();
+            QString strange = readElementText().trimmed();
+            if     (strange.contains("Karman",  Qt::CaseInsensitive)) m_pPlPolar->setFuseDragMethod(PlanePolar::KARMANSCHOENHERR);
+            else if(strange.contains("Prandtl", Qt::CaseInsensitive)) m_pPlPolar->setFuseDragMethod(PlanePolar::PRANDTLSCHLICHTING);
+            else if(strange.contains("Manual",  Qt::CaseInsensitive)) m_pPlPolar->setFuseDragMethod(PlanePolar::MANUALFUSECF);
+            else if(strange.length())
+                raiseError(QString("Unknown fuselage drag method \"%1\" in element <%2>; the accepted values are: Karman-Schoenherr, Prandtl-Schlichting, Manual").arg(strange, tag));
+        }
+        else if (name().compare(QString("Custom_Cf"), Qt::CaseInsensitive)==0)
+        {
+            if(readDouble(val)) m_pPlPolar->setCustomFuseCf(val);
         }
         else
             skipCurrentElement();
@@ -574,45 +614,46 @@ void XmlPlanePolarReader::readFuselageDrag()
 /** @todo CoG or body axis */
 bool XmlPlanePolarReader::readWPolarInertia(PlanePolar *pPlPolar, double lengthunit, double massunit, double inertiaunit)
 {
+    double val = 0.0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
         if (name().compare(QString("Mass"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setMass(readElementText().toDouble()*massunit);
+            if(readDouble(val)) pPlPolar->setMass(val*massunit);
         }
         else if (name().compare(QString("CoG"), Qt::CaseInsensitive)==0)
         {
-            QStringList coordList = readElementText().simplified().split(",");
-            if(coordList.length()>=3)
+            std::vector<double> coords;
+            if(readDoubleList(coords))
             {
-                pPlPolar->setCoGx(coordList.at(0).toDouble()*lengthunit);
-                pPlPolar->setCoGy(coordList.at(1).toDouble()*lengthunit);
-                pPlPolar->setCoGz(coordList.at(2).toDouble()*lengthunit);
+                if(coords.size()>=3)
+                {
+                    pPlPolar->setCoGx(coords.at(0)*lengthunit);
+                    pPlPolar->setCoGy(coords.at(1)*lengthunit);
+                    pPlPolar->setCoGz(coords.at(2)*lengthunit);
+                }
+                else if(coords.size()>0)
+                    raiseError(QString("Malformed element <CoG>: expected three coordinates \"x, y, z\", found %1 numbers").arg(coords.size()));
             }
         }
         else if (name().compare(QString("CoG_Ixx"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setIxx(readElementText().toDouble()*inertiaunit);
+            if(readDouble(val)) pPlPolar->setIxx(val*inertiaunit);
         }
         else if (name().compare(QString("CoG_Iyy"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setIyy(readElementText().toDouble()*inertiaunit);
+            if(readDouble(val)) pPlPolar->setIyy(val*inertiaunit);
         }
         else if (name().compare(QString("CoG_Izz"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setIzz(readElementText().toDouble()*inertiaunit);
+            if(readDouble(val)) pPlPolar->setIzz(val*inertiaunit);
         }
         else if (name().compare(QString("CoG_Ixz"), Qt::CaseInsensitive)==0)
         {
-            pPlPolar->setIxz(readElementText().toDouble()*inertiaunit);
+            if(readDouble(val)) pPlPolar->setIxz(val*inertiaunit);
         }
         else
             skipCurrentElement();
     }
     return hasError();
 }
-
-
-
-
-

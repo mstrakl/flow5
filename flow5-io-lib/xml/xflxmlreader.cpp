@@ -28,6 +28,9 @@
 #include <QFileInfo>
 
 #include <QDir>
+#include <QRegularExpression>
+
+#include <cmath>
 
 #include <api/xflxmlreader.h>
 
@@ -60,6 +63,74 @@ XflXmlReader::XflXmlReader(QFile &file) : QXmlStreamReader()
 XflXmlReader::~XflXmlReader()
 {
 }
+
+bool XflXmlReader::parseNumber(QString const &tag, QString const &text, double &value)
+{
+    bool bOK = false;
+    double v = text.toDouble(&bOK);
+    if(!bOK || !std::isfinite(v))
+    {
+        raiseError(QString("Malformed number in element <%1>: \"%2\"").arg(tag, text));
+        return false;
+    }
+    value = v;
+    return true;
+}
+
+
+bool XflXmlReader::readDouble(double &value)
+{
+    QString tag = name().toString();
+    QString text = readElementText().trimmed();
+    if(text.isEmpty()) return false;
+    return parseNumber(tag, text, value);
+}
+
+
+bool XflXmlReader::readInt(int &value)
+{
+    QString tag = name().toString();
+    QString text = readElementText().trimmed();
+    if(text.isEmpty()) return false;
+
+    bool bOK = false;
+    int v = text.toInt(&bOK);
+    if(!bOK)
+    {
+        raiseError(QString("Malformed integer in element <%1>: \"%2\"").arg(tag, text));
+        return false;
+    }
+    value = v;
+    return true;
+}
+
+
+bool XflXmlReader::readDoubleList(std::vector<double> &list)
+{
+    QString tag = name().toString();
+    list.clear();
+    QStringList fields = readElementText().split(QRegularExpression("[\\s,]+"), Qt::SkipEmptyParts);
+    for(QString const &field : fields)
+    {
+        double v = 0.0;
+        if(!parseNumber(tag, field, v)) return false;
+        list.push_back(v);
+    }
+    return true;
+}
+
+
+bool XflXmlReader::readPolarType(xfl::enumPolarType &type)
+{
+    QString text = readElementText();
+    if(!xml::polarType(text, type))
+    {
+        raiseError(QString("Unknown polar type \"%1\"; the accepted types are: %2").arg(text.trimmed(), xml::polarTypeNames()));
+        return false;
+    }
+    return true;
+}
+
 
 bool XflXmlReader::readTheStyle(LineStyle &theStyle)
 {
@@ -115,12 +186,13 @@ bool XflXmlReader::readTheStyle(LineStyle &theStyle)
 bool XflXmlReader::readColor(fl5Color &color)
 {
     color.setRgba(0,0,0,255);
+    int value = 0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
-        if      (name().compare(QString("red"),   Qt::CaseInsensitive)==0)  color.setRed(readElementText().trimmed().toInt());
-        else if (name().compare(QString("green"), Qt::CaseInsensitive)==0)  color.setGreen(readElementText().trimmed().toInt());
-        else if (name().compare(QString("blue"),  Qt::CaseInsensitive)==0)  color.setBlue(readElementText().trimmed().toInt());
-        else if (name().compare(QString("alpha"), Qt::CaseInsensitive)==0)  color.setAlpha(readElementText().trimmed().toInt());
+        if      (name().compare(QString("red"),   Qt::CaseInsensitive)==0)  {if(readInt(value)) color.setRed(value);}
+        else if (name().compare(QString("green"), Qt::CaseInsensitive)==0)  {if(readInt(value)) color.setGreen(value);}
+        else if (name().compare(QString("blue"),  Qt::CaseInsensitive)==0)  {if(readInt(value)) color.setBlue(value);}
+        else if (name().compare(QString("alpha"), Qt::CaseInsensitive)==0)  {if(readInt(value)) color.setAlpha(value);}
         else skipCurrentElement();
     }
     return !hasError();
@@ -214,11 +286,11 @@ bool XflXmlReader::readFluidData(double &viscosity, double &density)
     {
         if (name().compare(QString("Viscosity"), Qt::CaseInsensitive)==0)
         {
-            viscosity = readElementText().toDouble();
+            readDouble(viscosity);
         }
         else if (name().compare(QString("Density"), Qt::CaseInsensitive)==0)
         {
-            density = readElementText().toDouble();
+            readDouble(density);
         }
         else
             skipCurrentElement();
@@ -279,15 +351,26 @@ bool XflXmlReader::readExtraDrag(std::vector<ExtraDrag> &extra, double areaunit)
     {
         if (name().compare(QString("Drag"), Qt::CaseInsensitive)==0)
         {
-            QStringList coordList = readElementText().simplified().split(",");
-            if(coordList.size()==3)
+            QString tag = name().toString();
+            QString text = readElementText();
+            // "tag, area, coef"; the tag itself may contain commas, so the number fields are counted from the end
+            QStringList fields = text.split(",");
+            if(fields.size()<3)
             {
-                ExtraDrag xd;
-                xd.setTag(coordList.at(0).toStdString());
-                xd.setArea(coordList.at(1).toDouble() * areaunit);
-                xd.setCoef(coordList.at(2).toDouble());
-                extra.push_back(xd);
+                raiseError(QString("Malformed element <%1>: expected \"tag, area, coef\", found \"%2\"").arg(tag, text));
+                return false;
             }
+            double area=0.0, coef=0.0;
+            if(!parseNumber(tag, fields.at(fields.size()-2).trimmed(), area)) return false;
+            if(!parseNumber(tag, fields.at(fields.size()-1).trimmed(), coef)) return false;
+            fields.removeLast();
+            fields.removeLast();
+
+            ExtraDrag xd;
+            xd.setTag(fields.join(",").trimmed().toStdString());
+            xd.setArea(area * areaunit);
+            xd.setCoef(coef);
+            extra.push_back(xd);
         }
         else
             skipCurrentElement();
@@ -303,43 +386,43 @@ bool XflXmlReader::readUnits(double &lengthunit, double &massunit, double &veloc
     {
         if (name().compare(QString("length_unit_to_meter"),      Qt::CaseInsensitive)==0)
         {
-            lengthunit = readElementText().toDouble();
+            readDouble(lengthunit);
         }
         else if (name().compare(QString("meter_to_length_unit"), Qt::CaseInsensitive)==0) // changed tag in v7.50
         {
-            lengthunit = readElementText().toDouble();
+            readDouble(lengthunit);
         }
         else if (name().compare(QString("mass_unit_to_kg"),      Qt::CaseInsensitive)==0)
         {
-            massunit = readElementText().toDouble();
+            readDouble(massunit);
         }
         else if (name().compare(QString("kg_to_mass_unit"),      Qt::CaseInsensitive)==0) // changed tag in v7.50
         {
-            massunit = readElementText().toDouble();
+            readDouble(massunit);
         }
         else if (name().compare(QString("speed_unit_to_ms"),      Qt::CaseInsensitive)==0)
         {
-            velocityunit = readElementText().toDouble();
+            readDouble(velocityunit);
         }
         else if (name().compare(QString("ms_to_speed_unit"),      Qt::CaseInsensitive)==0) // changed tag in v7.50
         {
-            velocityunit = readElementText().toDouble();
+            readDouble(velocityunit);
         }
         else if (name().compare(QString("area_unit_to_m2"),       Qt::CaseInsensitive)==0)
         {
-            areaunit = readElementText().toDouble();
+            readDouble(areaunit);
         }
         else if (name().compare(QString("m2_to_area_unit"),       Qt::CaseInsensitive)==0) // changed tag in v7.50
         {
-            areaunit = readElementText().toDouble();
+            readDouble(areaunit);
         }
         else if (name().compare(QString("inertia_unit_to_kgm2"),  Qt::CaseInsensitive)==0)
         {
-            inertiaunit = readElementText().toDouble();
+            readDouble(inertiaunit);
         }
         else if (name().compare(QString("kgm2_to_inertia_unit"),  Qt::CaseInsensitive)==0) // changed tag in v7.50
         {
-            inertiaunit = readElementText().toDouble();
+            readDouble(inertiaunit);
         }
        else
             skipCurrentElement();
@@ -350,6 +433,8 @@ bool XflXmlReader::readUnits(double &lengthunit, double &massunit, double &veloc
 
 bool XflXmlReader::readWakeData(Polar3d &polar3d)
 {
+    double val = 0.0;
+    int ival = 0;
     while(!atEnd() && !hasError() && readNextStartElement() )
     {
         if (name().compare(QString("FlatPanelWake"),                    Qt::CaseInsensitive)==0)
@@ -358,23 +443,23 @@ bool XflXmlReader::readWakeData(Polar3d &polar3d)
         }
         else if (name().compare(QString("NX"),                          Qt::CaseInsensitive)==0)
         {
-            polar3d.setNXWakePanel4(readElementText().toInt());
+            if(readInt(ival)) polar3d.setNXWakePanel4(ival);
         }
         else if (name().compare(QString("ProgressionFactor"),           Qt::CaseInsensitive)==0)
         {
-            polar3d.setWakePanelFactor(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setWakePanelFactor(val);
         }
         else if (name().compare(QString("LengthFactor"),                Qt::CaseInsensitive)==0)
         {
-            polar3d.setTotalWakeLengthFactor(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setTotalWakeLengthFactor(val);
         }
         else if (name().compare(QString("VPW_BufferWakeLength"),        Qt::CaseInsensitive)==0)
         {
-            polar3d.setBufferWakeFactor(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setBufferWakeFactor(val);
         }
         else if (name().compare(QString("VPW_FirstStep"),               Qt::CaseInsensitive)==0)
         {
-            polar3d.setVortonL0(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setVortonL0(val);
         }
 /*        else if (name().compare(QString("VPW_GeomFactor"),              Qt::CaseInsensitive)==0)
         {
@@ -382,15 +467,15 @@ bool XflXmlReader::readWakeData(Polar3d &polar3d)
         }*/
         else if (name().compare(QString("VPW_MaxLength"),               Qt::CaseInsensitive)==0)
         {
-            polar3d.setVPWMaxLength(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setVPWMaxLength(val);
         }
         else if (name().compare(QString("Vorton_Core_Size"),            Qt::CaseInsensitive)==0)
         {
-            polar3d.setVortonCoreSize(readElementText().toDouble());
+            if(readDouble(val)) polar3d.setVortonCoreSize(val);
         }
         else if (name().compare(QString("VPW_Iterations"),              Qt::CaseInsensitive)==0)
         {
-            polar3d.setVPWIterations(readElementText().toInt());
+            if(readInt(ival)) polar3d.setVPWIterations(ival);
         }
         else
              skipCurrentElement();

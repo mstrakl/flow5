@@ -40,7 +40,10 @@ namespace xml
     FL5IOLIB_EXPORT xfl::enumAnalysisMethod analysisMethod(QString const &strAnalysisMethod);
     FL5IOLIB_EXPORT QString analysisMethod(xfl::enumAnalysisMethod analysisMethod);
 
-    FL5IOLIB_EXPORT xfl::enumPolarType polarType(const QString &strPolarType);
+    /** Converts the text of a polar's Type element; returns false if the text is not one of the accepted names, in which case the type is left untouched */
+    FL5IOLIB_EXPORT bool polarType(const QString &strPolarType, xfl::enumPolarType &type);
+    /** The accepted names of the polar types, for error messages */
+    FL5IOLIB_EXPORT QString polarTypeNames();
     FL5IOLIB_EXPORT QString polarType(xfl::enumPolarType polarType);
 
     FL5IOLIB_EXPORT xfl::enumBC boundaryCondition(QString const &strBC);

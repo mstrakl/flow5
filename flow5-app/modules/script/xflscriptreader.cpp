@@ -741,7 +741,9 @@ bool XflScriptReader::readFoilBatchData()
     {
         if(name().compare(QString("Polar_Type"), Qt::CaseInsensitive)==0)
         {
-            m_FoilPolarType  = xml::polarType(readElementText());
+            QString strPolarType = readElementText();
+            if(!xml::polarType(strPolarType, m_FoilPolarType))
+                raiseError(QString("Unknown polar type \"%1\"; the accepted types are: %2").arg(strPolarType.trimmed(), xml::polarTypeNames()));
         }
         else if(name().compare(QString("Forced_Top_Transition"), Qt::CaseInsensitive)==0)
         {
@@ -781,7 +783,9 @@ bool XflScriptReader::readFoilType1234Polars()
     {
         if(name().compare(QString("Polar_Type"), Qt::CaseInsensitive)==0)
         {
-            m_FoilPolarType  = xml::polarType(readElementText());
+            QString strPolarType = readElementText();
+            if(!xml::polarType(strPolarType, m_FoilPolarType))
+                raiseError(QString("Unknown polar type \"%1\"; the accepted types are: %2").arg(strPolarType.trimmed(), xml::polarTypeNames()));
         }
         else if(name().compare(QString("Forced_Top_Transition"), Qt::CaseInsensitive)==0)
         {

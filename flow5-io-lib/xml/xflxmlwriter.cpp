@@ -291,15 +291,13 @@ void XflXmlWriter::writeExtraDrag(std::vector<ExtraDrag> const &XDrag)
     writeStartElement("ExtraDrag");
     {
         writeComment("Tag,  Area,  coef");
+        // all the entries are written, also the empty ones, so that the list is read back as it was
         for(uint iex=0; iex<XDrag.size(); iex++)
         {
-            if(fabs(XDrag.at(iex).area())>PRECISION && fabs(XDrag.at(iex).coef())>PRECISION)
-            {
-                QString strong;
-                strong = ", " + fullPrecision(XDrag.at(iex).area()) + ", " + fullPrecision(XDrag.at(iex).coef());
-                strong  = QString::fromStdString(XDrag.at(iex).tag()) + strong;
-                writeTextElement("Drag", strong);
-            }
+            QString strong;
+            strong = ", " + fullPrecision(XDrag.at(iex).area()) + ", " + fullPrecision(XDrag.at(iex).coef());
+            strong  = QString::fromStdString(XDrag.at(iex).tag()) + strong;
+            writeTextElement("Drag", strong);
         }
     }
     writeEndElement();
@@ -347,26 +345,23 @@ void XflXmlWriter::writeWakeData(Polar3d const &polar3d)
         writeComment("Set the following field to true for a conventional flat panel wake, and to false for a vorton wake. "
                      "The default is true. All lengths are in reference chord units.");
         writeTextElement("FlatPanelWake", xml::boolToString(!polar3d.bVortonWake()));
-        if(!polar3d.bVortonWake())
-        {
-            writeComment("These parameters define the wake panels;\n"
-                         "                NX is the number of panels in one column,\n"
-                         "                ProgressionFactor is the geometric progression factor between rows n+1 and n\n"
-                         "                LengthFactor is the total wake length in M.A.C. units");
-            writeComment("Recommended values: NX=5, ProgressionFactor=1.1, LengthFactor=30");
-            writeTextElement("NX", QString("%1").arg(polar3d.NXWakePanel4()));
-            writeTextElement("ProgressionFactor", QString("%1").arg(fullPrecision(polar3d.wakePanelFactor())));
-            writeTextElement("LengthFactor",      QString("%1").arg(fullPrecision(polar3d.totalWakeLengthFactor())));
-        }
-        else
-        {
-            writeTextElement("VPW_BufferWakeLength",  fullPrecision(polar3d.bufferWakeFactor()));
-            writeTextElement("VPW_FirstStep",         fullPrecision(polar3d.vortonL0()));
-//            writeTextElement("VPW_GeomFactor",        fullPrecision(polar3d.vortonXFactor()));
-            writeTextElement("VPW_MaxLength",         fullPrecision(polar3d.VPWMaxLength()));
-            writeTextElement("Vorton_Core_Size",      fullPrecision(polar3d.vortonCoreSize()));
-            writeTextElement("VPW_Iterations",        QString::asprintf("%d", polar3d.VPWIterations()));
-        }
+        // the parameters of both wake models are written, so that switching the model back and forth does not lose them
+        writeComment("These parameters define the wake panels;\n"
+                     "                NX is the number of panels in one column,\n"
+                     "                ProgressionFactor is the geometric progression factor between rows n+1 and n\n"
+                     "                LengthFactor is the total wake length in M.A.C. units");
+        writeComment("Recommended values: NX=5, ProgressionFactor=1.1, LengthFactor=30");
+        writeTextElement("NX", QString("%1").arg(polar3d.NXWakePanel4()));
+        writeTextElement("ProgressionFactor", QString("%1").arg(fullPrecision(polar3d.wakePanelFactor())));
+        writeTextElement("LengthFactor",      QString("%1").arg(fullPrecision(polar3d.totalWakeLengthFactor())));
+
+        writeComment("These parameters define the vorton wake");
+        writeTextElement("VPW_BufferWakeLength",  fullPrecision(polar3d.bufferWakeFactor()));
+        writeTextElement("VPW_FirstStep",         fullPrecision(polar3d.vortonL0()));
+//        writeTextElement("VPW_GeomFactor",        fullPrecision(polar3d.vortonXFactor()));
+        writeTextElement("VPW_MaxLength",         fullPrecision(polar3d.VPWMaxLength()));
+        writeTextElement("Vorton_Core_Size",      fullPrecision(polar3d.vortonCoreSize()));
+        writeTextElement("VPW_Iterations",        QString::asprintf("%d", polar3d.VPWIterations()));
     }
     writeEndElement();
 }

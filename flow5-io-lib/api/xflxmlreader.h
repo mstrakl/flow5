@@ -27,6 +27,8 @@
 #include <QXmlStreamReader>
 #include <QFile>
 
+#include <enums_objects.h>
+
 
 class PlaneXfl;
 class PointMass;
@@ -47,6 +49,21 @@ class XflXmlReader : public QXmlStreamReader
         virtual ~XflXmlReader();
 
     protected:
+        /**
+         * Number readers: the current token must be the start element holding the number; the element is consumed.
+         * An empty text leaves the value untouched (the default applies) and returns false.
+         * A malformed text raises a read error naming the element and the text, and returns false.
+         */
+        bool readDouble(double &value);
+        bool readInt(int &value);
+        /** Reads a list of numbers separated by blanks and/or commas; returns false if one is malformed (read error raised) */
+        bool readDoubleList(std::vector<double> &list);
+        /** Converts a non-empty text to a finite number; raises a read error naming the element if it is malformed */
+        bool parseNumber(QString const &tag, QString const &text, double &value);
+
+        /** Reads the text of a polar's Type element; an unknown type raises a read error naming the text and the accepted types */
+        bool readPolarType(xfl::enumPolarType &type);
+
         bool readTheStyle(LineStyle &theStyle);
         bool readColor(fl5Color &color);
         bool readPointMass(PointMass &pm, double massUnit, double lengthUnit);

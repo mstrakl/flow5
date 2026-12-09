@@ -61,19 +61,26 @@ QString xml::analysisMethod(xfl::enumAnalysisMethod analysisMethod)
 }
 
 
-xfl::enumPolarType xml::polarType(QString const &strPolarType)
+bool xml::polarType(QString const &strPolarType, xfl::enumPolarType &type)
 {
     QString strange = strPolarType.trimmed();
-    if     (strange.compare("FIXEDSPEEDPOLAR", Qt::CaseInsensitive)==0) return xfl::T1POLAR;
-    else if(strange.compare("FIXEDLIFTPOLAR",  Qt::CaseInsensitive)==0) return xfl::T2POLAR;
-    else if(strange.compare("GLIDEPOLAR",      Qt::CaseInsensitive)==0) return xfl::T3POLAR;
-    else if(strange.compare("FIXEDAOAPOLAR",   Qt::CaseInsensitive)==0) return xfl::T4POLAR;
-    else if(strange.compare("BETAPOLAR",       Qt::CaseInsensitive)==0) return xfl::T5POLAR;
-    else if(strange.compare("CONTROLPOLAR",    Qt::CaseInsensitive)==0) return xfl::T6POLAR;
-    else if(strange.compare("STABILITYPOLAR",  Qt::CaseInsensitive)==0) return xfl::T7POLAR;
-    else if(strange.compare("T8POLAR",         Qt::CaseInsensitive)==0) return xfl::T8POLAR;
-    else if(strange.compare("BOATPOLAR",       Qt::CaseInsensitive)==0) return xfl::BOATPOLAR;
-    else return xfl::T1POLAR;
+    if     (strange.compare("FIXEDSPEEDPOLAR", Qt::CaseInsensitive)==0) type = xfl::T1POLAR;
+    else if(strange.compare("FIXEDLIFTPOLAR",  Qt::CaseInsensitive)==0) type = xfl::T2POLAR;
+    else if(strange.compare("GLIDEPOLAR",      Qt::CaseInsensitive)==0) type = xfl::T3POLAR;
+    else if(strange.compare("FIXEDAOAPOLAR",   Qt::CaseInsensitive)==0) type = xfl::T4POLAR;
+    else if(strange.compare("BETAPOLAR",       Qt::CaseInsensitive)==0) type = xfl::T5POLAR;
+    else if(strange.compare("CONTROLPOLAR",    Qt::CaseInsensitive)==0) type = xfl::T6POLAR;
+    else if(strange.compare("STABILITYPOLAR",  Qt::CaseInsensitive)==0) type = xfl::T7POLAR;
+    else if(strange.compare("T8POLAR",         Qt::CaseInsensitive)==0) type = xfl::T8POLAR;
+    else if(strange.compare("BOATPOLAR",       Qt::CaseInsensitive)==0) type = xfl::BOATPOLAR;
+    else return false;
+    return true;
+}
+
+
+QString xml::polarTypeNames()
+{
+    return "FIXEDSPEEDPOLAR, FIXEDLIFTPOLAR, GLIDEPOLAR, FIXEDAOAPOLAR, BETAPOLAR, CONTROLPOLAR, STABILITYPOLAR, T8POLAR, BOATPOLAR";
 }
 
 

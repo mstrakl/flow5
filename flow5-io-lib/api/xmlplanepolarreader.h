@@ -30,6 +30,7 @@
 
 
 class PlanePolar;
+class CtrlRange;
 
 class FL5IOLIB_EXPORT XmlPlanePolarReader : public XflXmlReader
 {
@@ -45,10 +46,13 @@ class FL5IOLIB_EXPORT XmlPlanePolarReader : public XflXmlReader
         void readReferenceDimensions(double lengthunit, double areaunit);
 
         void readViscosity();
+        void readT7Options();
+        void readAVLDrag();
 
         void readFlapSettings();
         void readAVLControls();
         bool readWPolarInertia(PlanePolar *pPlPolar, double lengthunit, double massunit, double inertiaunit);
+        bool readCtrlRange(std::string const &ctrlname, double unit, CtrlRange &range);
         void readInertiaRange(double lengthunit, double massunit);
         void readAngleRange();
         void readOperatingRange(double velocityunit);

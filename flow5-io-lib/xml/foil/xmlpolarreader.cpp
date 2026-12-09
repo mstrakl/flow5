@@ -65,6 +65,15 @@ bool XmlPolarReader::readXMLPolarFile()
 
 bool XmlPolarReader::readPolar(Polar *pPolar)
 {
+    double val = 0.0;
+    int ival = 0;
+
+    // setType() resets the Reynolds and Mach input types, so the type is applied first, whatever the order of the elements
+    bool bType = false;
+    xfl::enumPolarType type = xfl::T1POLAR;
+    bool bReType = false, bMaType = false;
+    int reType = 0, maType = 0;
+
     while(!atEnd() && !hasError() && readNextStartElement())
     {
         if (name().toString().compare(QString("polar_name"),Qt::CaseInsensitive) ==0)
@@ -77,7 +86,14 @@ bool XmlPolarReader::readPolar(Polar *pPolar)
         }
         else if (name().toString().compare(QString("type"),Qt::CaseInsensitive) ==0)
         {
-            pPolar->setType(xml::polarType(readElementText()));
+            QString tag = name().toString();
+            bType = readPolarType(type);
+            if(bType && type!=xfl::T1POLAR && type!=xfl::T2POLAR && type!=xfl::T3POLAR && type!=xfl::T4POLAR)
+            {
+                bType = false;
+                raiseError(QString("Polar type \"%1\" in element <%2> is not a foil polar type; "
+                                   "the accepted types are: FIXEDSPEEDPOLAR, FIXEDLIFTPOLAR, GLIDEPOLAR, FIXEDAOAPOLAR").arg(xml::polarType(type), tag));
+            }
         }
         else if (name().toString().compare(QString("method"),Qt::CaseInsensitive) ==0)
         {
@@ -87,39 +103,50 @@ bool XmlPolarReader::readPolar(Polar *pPolar)
         }
         else if (name().compare(QString("Fixed_Reynolds"), Qt::CaseInsensitive)==0)
         {
-            pPolar->setReynolds(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setReynolds(val);
         }
         else if (name().compare(QString("Fixed_AOA"), Qt::CaseInsensitive)==0)
         {
-            pPolar->setAoaSpec(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setAoaSpec(val);
+        }
+        else if (name().compare(QString("Mach"), Qt::CaseInsensitive)==0)
+        {
+            if(readDouble(val)) pPolar->setMach(val);
         }
         else if (name().toString().compare(QString("Forced_Top_Transition"),Qt::CaseInsensitive) ==0)
         {
-            pPolar->setXTripTop(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setXTripTop(val);
         }
         else if (name().toString().compare(QString("Forced_Bottom_Transition"),Qt::CaseInsensitive) ==0)
         {
-            pPolar->setXTripBot(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setXTripBot(val);
         }
-        else if (name().toString().compare(QString("Reynolds_Type"),Qt::CaseInsensitive) ==0)
+        else if (name().toString().compare(QString("ReType"),Qt::CaseInsensitive) ==0 ||
+                 name().toString().compare(QString("Reynolds_Type"),Qt::CaseInsensitive) ==0) // legacy tag
         {
-            pPolar->setReType(readElementText().toInt());
+            if(readInt(ival)) {reType = ival; bReType = true;}
         }
-        else if (name().toString().compare(QString("Mach_Type"),Qt::CaseInsensitive) ==0)
+        else if (name().toString().compare(QString("MaType"),Qt::CaseInsensitive) ==0 ||
+                 name().toString().compare(QString("Mach_Type"),Qt::CaseInsensitive) ==0) // legacy tag
         {
-            pPolar->setMaType(readElementText().toInt());
+            if(readInt(ival)) {maType = ival; bMaType = true;}
         }
         else if (name().toString().compare(QString("NCrit"),Qt::CaseInsensitive) ==0)
         {
-            pPolar->setNCrit(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setNCrit(val);
         }
         else if (name().toString().compare(QString("Theta"),Qt::CaseInsensitive) ==0)
         {
-            pPolar->setTEFlapAngle(readElementText().toDouble());
+            if(readDouble(val)) pPolar->setTEFlapAngle(val);
         }
         else
             skipCurrentElement();
     }
-    return !hasError();
-}
 
+    if(hasError()) return false;
+
+    if(bType)   pPolar->setType(type);
+    if(bReType) pPolar->setReType(reType);
+    if(bMaType) pPolar->setMaType(maType);
+    return true;
+}

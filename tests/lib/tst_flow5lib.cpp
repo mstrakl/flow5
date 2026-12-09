@@ -31,6 +31,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <memory>
 
 #include <QTest>
 #include <QTemporaryDir>
@@ -45,6 +46,11 @@
 #include <api/planepolar.h>
 #include <api/planetask.h>
 #include <api/planexfl.h>
+#include <api/polar.h>
+#include <api/xmlplanepolarreader.h>
+#include <api/xmlplanepolarwriter.h>
+#include <api/xmlpolarreader.h>
+#include <api/xmlpolarwriter.h>
 
 #include "../common/fixture.h"
 
@@ -68,6 +74,352 @@ namespace
         for(int i=0; i<Objects3d::nPOpps(); i++)
             if(pPolar->hasPOpp(Objects3d::POppAt(i))) n++;
         return n;
+    }
+
+    /** Distinct many-digit values, so that any rounding in the XML text shows up as a mismatch */
+    class ValueSource
+    {
+        public:
+            double next() {m_n++; return 0.1000000000007 + m_n*0.0123456789012345;}
+            int nextInt()  {m_n++; return 3 + m_n%7;}
+        private:
+            int m_n = 0;
+    };
+
+    /** Sets every member that defines a plane analysis (as listed by PlanePolar::duplicateSpec) to a non-default, many-digit value */
+    void fillPlanePolar(PlanePolar &p, xfl::enumPolarType type)
+    {
+        ValueSource v;
+        p.setName("Polar \"A\" <&> \xc3\xa9");
+        p.setPlaneName("Plane & <name>");
+        LineStyle ls;
+        ls.m_Stipple = Line::DASHDOT;
+        ls.m_Symbol  = Line::BIGSQUARE_FILLED;
+        ls.m_Width   = 5;
+        ls.m_Color.setRgba(12, 34, 56, 78);
+        p.setTheStyle(ls);
+        p.setType(type);
+        p.setAnalysisMethod(xfl::TRILINEAR);
+        p.setThinSurfaces(false);
+        p.setReferenceDim(xfl::CUSTOM);
+        p.setReferenceArea(v.next());
+        p.setReferenceSpanLength(v.next());
+        p.setReferenceChordLength(v.next());
+        p.setIncludeOtherWingAreas(true);
+        p.setViscosity(v.next());
+        p.setDensity(v.next());
+        p.setGroundEffect(true);
+        p.setFreeSurfaceEffect(true);
+        p.setGroundHeight(v.next());
+        p.setTrefftz(false);
+        p.setIgnoreBodyPanels(true);
+        p.setBoundaryCondition(xfl::NEUMANN);
+        p.setIncludeFuseMi(true);
+        p.setIncludeWingTipMi(true);
+        // wake: the parameters of both wake models
+        p.setVortonWake(true);
+        p.setNXWakePanel4(v.nextInt());
+        p.setWakePanelFactor(v.next());
+        p.setTotalWakeLengthFactor(v.next());
+        p.setBufferWakeFactor(v.next());
+        p.setVortonL0(v.next());
+        p.setVPWMaxLength(v.next());
+        p.setVortonCoreSize(v.next());
+        p.setVPWIterations(v.nextInt());
+        // viscous analysis
+        p.setViscous(false);
+        p.setViscOnTheFly(true);
+        p.setViscFromCl(false);
+        p.setViscousLoop(true);
+        p.setNCrit(v.next());
+        p.setXTrTop(v.next());
+        p.setXTrBot(v.next());
+        p.setTransAtHinge(true);
+        // fuselage drag
+        p.setIncludeFuseDrag(true);
+        p.setFuseDragMethod(PlanePolar::MANUALFUSECF);
+        p.setCustomFuseCf(v.next());
+        // extra drag
+        p.clearExtraDrag();
+        p.appendExtraDrag("gear, left", v.next(), v.next());
+        p.appendExtraDrag("antenna", v.next(), v.next());
+        p.appendExtraDrag("unused", 0.0, 0.0);
+        BSpline spline;
+        spline.appendControlPoint(v.next(), -0.45);
+        spline.appendControlPoint(v.next(), 0.05);
+        spline.appendControlPoint(v.next(), 0.55);
+        p.setAVLDrag(true, spline);
+        // inertia
+        p.setAutoInertia(false);
+        p.setMass(v.next());
+        p.setCoG(Vector3d(v.next(), v.next(), v.next()));
+        p.setInertiaTensor(v.next(), v.next(), v.next(), v.next());
+        // specified operating point
+        p.setVelocity(v.next());
+        p.setAlphaSpec(v.next());
+        p.setBetaSpec(v.next());
+        p.setPhiSpec(v.next());
+        // T7 options
+        p.setAlphaDotDerivatives(true);
+        p.setDownwashMethod(PlanePolar::DATCOMDOWNWASH);
+        p.setRegularizedWake(false);
+
+        p.clearFlapCtrls();
+        p.clearAVLCtrls();
+        if(type!=xfl::T6POLAR)
+        {
+            for(int iw=0; iw<2; iw++)
+            {
+                AngleControl &ac = p.addFlapCtrl();
+                ac.setName(iw==0 ? "Flap set 1" : "Wing 2 flaps");
+                for(int k=0; k<iw+2; k++) ac.addValue(v.next());
+            }
+        }
+        if(type==xfl::T7POLAR)
+        {
+            for(int ic=0; ic<2; ic++)
+            {
+                AngleControl avlc;
+                avlc.setName(ic==0 ? "Elevator" : "Aileron");
+                for(int k=0; k<3; k++) avlc.addValue(v.next());
+                avlc.setEffectiveness(v.next());
+                p.addAVLControl(avlc);
+            }
+        }
+        if(type==xfl::T6POLAR)
+        {
+            p.setAdjustedVelocity(true);
+            p.m_OperatingRange.resize(4);
+            for(int i=0; i<4; i++) p.m_OperatingRange[i].setRange(v.next(), v.next());
+            p.m_InertiaRange.resize(3);
+            for(int i=0; i<3; i++) p.m_InertiaRange[i].setRange(v.next(), v.next());
+            p.m_AngleRange.clear();
+            for(int iw=0; iw<2; iw++)
+            {
+                p.m_AngleRange.push_back({});
+                for(int ic=0; ic<iw+2; ic++)
+                    p.m_AngleRange.back().push_back(CtrlRange(QString("Wing %1 ctrl %2").arg(iw).arg(ic).toStdString(), v.next(), v.next()));
+            }
+        }
+    }
+
+    /** Compares the definition of two plane polars with zero tolerance; returns the list of the members that differ */
+    QStringList diffPlanePolars(PlanePolar const &a, PlanePolar const &b)
+    {
+        QStringList diff;
+        #define CMP(expr) if(!(a.expr == b.expr)) diff.push_back(#expr)
+        CMP(name());
+        CMP(planeName());
+        CMP(theStyle().m_Stipple);
+        CMP(theStyle().m_Symbol);
+        CMP(theStyle().m_Width);
+        CMP(theStyle().m_Color.red());
+        CMP(theStyle().m_Color.green());
+        CMP(theStyle().m_Color.blue());
+        CMP(theStyle().m_Color.alpha());
+        CMP(type());
+        CMP(analysisMethod());
+        CMP(bThinSurfaces());
+        CMP(referenceDim());
+        CMP(referenceArea());
+        CMP(referenceSpanLength());
+        CMP(referenceChordLength());
+        CMP(bIncludeOtherWingAreas());
+        CMP(viscosity());
+        CMP(density());
+        CMP(bGroundEffect());
+        CMP(bFreeSurfaceEffect());
+        CMP(groundHeight());
+        CMP(bTrefftz());
+        CMP(bIgnoreBodyPanels());
+        CMP(boundaryCondition());
+        CMP(bFuseMi());
+        CMP(bWingTipMi());
+        CMP(bVortonWake());
+        CMP(NXWakePanel4());
+        CMP(wakePanelFactor());
+        CMP(totalWakeLengthFactor());
+        CMP(bufferWakeFactor());
+        CMP(vortonL0());
+        CMP(VPWMaxLength());
+        CMP(vortonCoreSize());
+        CMP(VPWIterations());
+        CMP(isViscous());
+        CMP(isViscOnTheFly());
+        CMP(isViscFromCl());
+        CMP(bViscousLoop());
+        CMP(NCrit());
+        CMP(XTrTop());
+        CMP(XTrBot());
+        CMP(bTransAtHinge());
+        CMP(hasFuseDrag());
+        CMP(fuseDragMethod());
+        CMP(customFuseCf());
+        CMP(bAutoInertia());
+        CMP(mass());
+        CMP(CoG().x);
+        CMP(CoG().y);
+        CMP(CoG().z);
+        CMP(Ixx());
+        CMP(Iyy());
+        CMP(Izz());
+        CMP(Ixz());
+        CMP(velocity());
+        CMP(alphaSpec());
+        CMP(betaSpec());
+        CMP(phi());
+        CMP(bAlphaDotDerivatives());
+        CMP(downwashMethod());
+        CMP(bRegularizedWake());
+        CMP(isAdjustedVelocity());
+        CMP(extraDragCount());
+        CMP(bAVLDrag());
+        CMP(AVLSpline().ctrlPointCount());
+        #undef CMP
+
+        for(int i=0; i<std::min(a.extraDragCount(), b.extraDragCount()); i++)
+        {
+            if(a.extraDrag(i).tag()!=b.extraDrag(i).tag() || a.extraDrag(i).area()!=b.extraDrag(i).area()
+               || a.extraDrag(i).coef()!=b.extraDrag(i).coef())
+                diff.push_back(QString("extraDrag(%1)").arg(i));
+        }
+        for(int i=0; i<std::min(a.AVLSpline().ctrlPointCount(), b.AVLSpline().ctrlPointCount()); i++)
+        {
+            if(a.AVLSpline().controlPoint(i).x!=b.AVLSpline().controlPoint(i).x || a.AVLSpline().controlPoint(i).y!=b.AVLSpline().controlPoint(i).y)
+                diff.push_back(QString("AVLSpline().controlPoint(%1)").arg(i));
+        }
+
+        auto diffAngleControls = [&diff](std::vector<AngleControl> const &ca, std::vector<AngleControl> const &cb, QString const &label)
+        {
+            if(ca.size()!=cb.size()) {diff.push_back(label+" count"); return;}
+            for(uint i=0; i<ca.size(); i++)
+            {
+                bool bSame = ca[i].name()==cb[i].name() && ca[i].nValues()==cb[i].nValues() && ca[i].effectiveness()==cb[i].effectiveness();
+                for(int k=0; bSame && k<ca[i].nValues(); k++) bSame = ca[i].value(k)==cb[i].value(k);
+                if(!bSame) diff.push_back(QString("%1[%2]").arg(label).arg(i));
+            }
+        };
+        diffAngleControls(a.m_FlapControls, b.m_FlapControls, "flap controls");
+        diffAngleControls(a.m_AVLControls,  b.m_AVLControls,  "AVL controls");
+
+        if(a.isControlPolar())
+        {
+            // the names of the fixed-slot ranges are implied by the slot
+            auto diffRanges = [&diff](std::vector<CtrlRange> const &ra, std::vector<CtrlRange> const &rb, QString const &label)
+            {
+                if(ra.size()!=rb.size()) {diff.push_back(label+" count"); return;}
+                for(uint i=0; i<ra.size(); i++)
+                    if(ra[i].ctrlMin()!=rb[i].ctrlMin() || ra[i].ctrlMax()!=rb[i].ctrlMax()) diff.push_back(QString("%1[%2]").arg(label).arg(i));
+            };
+            diffRanges(a.m_OperatingRange, b.m_OperatingRange, "operating range");
+            diffRanges(a.m_InertiaRange,   b.m_InertiaRange,   "inertia range");
+            if(a.m_AngleRange.size()!=b.m_AngleRange.size()) diff.push_back("angle range wing count");
+            else
+            {
+                for(uint iw=0; iw<a.m_AngleRange.size(); iw++)
+                {
+                    if(a.m_AngleRange[iw].size()!=b.m_AngleRange[iw].size()) {diff.push_back(QString("angle range %1 count").arg(iw)); continue;}
+                    for(uint ic=0; ic<a.m_AngleRange[iw].size(); ic++)
+                    {
+                        CtrlRange const &ra = a.m_AngleRange[iw][ic];
+                        CtrlRange const &rb = b.m_AngleRange[iw][ic];
+                        if(ra.name()!=rb.name() || ra.ctrlMin()!=rb.ctrlMin() || ra.ctrlMax()!=rb.ctrlMax())
+                            diff.push_back(QString("angle range [%1][%2]").arg(iw).arg(ic));
+                    }
+                }
+            }
+        }
+        return diff;
+    }
+
+    bool writePlanePolarXml(PlanePolar const &polar, QString const &path)
+    {
+        QFile file(path);
+        if(!file.open(QIODevice::WriteOnly)) return false;
+        XmlPlanePolarWriter writer(file);
+        writer.writeXMLWPolar(&polar);
+        return true;
+    }
+
+    /** Reads a plane polar xml file; returns nullptr and fills the error text if the reader reports an error */
+    PlanePolar *readPlanePolarXml(QString const &path, QString &error)
+    {
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly)) {error = "cannot open "+path; return nullptr;}
+        XmlPlanePolarReader reader(file);
+        reader.readXMLPolarFile();
+        if(reader.hasError()) {error = reader.errorString(); return nullptr;}
+        return reader.wpolar();
+    }
+
+    QString writeTextFile(QTemporaryDir const &dir, QString const &name, QString const &text)
+    {
+        QString path = dir.filePath(name);
+        QFile file(path);
+        if(file.open(QIODevice::WriteOnly)) file.write(text.toUtf8());
+        return path;
+    }
+
+    /** A plane polar xml file written by hand, as an older version would have produced it: none of the elements added later */
+    QString oldPlanePolarXml(QString const &type, QString const &extra)
+    {
+        return QString(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE flow5>\n<xflPlanePolar version=\"1.0\">\n"
+            "<Units><meter_to_length_unit>1</meter_to_length_unit><m2_to_area_unit>1</m2_to_area_unit><kg_to_mass_unit>1</kg_to_mass_unit>"
+            "<ms_to_speed_unit>1</ms_to_speed_unit><kgm2_to_inertia_unit>1</kgm2_to_inertia_unit></Units>\n"
+            "<Polar>\n<Polar_Name>old</Polar_Name>\n<Plane_Name>p</Plane_Name>\n<Type>%1</Type>\n<Method>VLM2</Method>\n"
+            "%2\n"
+            "<AVL_controls><Control><Name>Elevator</Name><gains>1.5 -2.5</gains></Control></AVL_controls>\n"
+            "<Operating_range><Adjusted_velocity>false</Adjusted_velocity><Velocity>10 20</Velocity><Alpha>1 2</Alpha><Beta>3 4</Beta></Operating_range>\n"
+            "<Inertia_range><Mass>1 2</Mass><CoG_x>3 4</CoG_x><CoG_z>5 6</CoG_z></Inertia_range>\n"
+            "</Polar>\n</xflPlanePolar>\n").arg(type, extra);
+    }
+
+    QString oldFoilPolarXml(QString const &type, QString const &extra)
+    {
+        return QString(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE flow5>\n<Foil_Polar version=\"1.0\">\n"
+            "<Polar>\n<Foil_Name>f</Foil_Name>\n<Polar_Name>old</Polar_Name>\n<Type>%1</Type>\n<Method>XFoil</Method>\n"
+            "<Fixed_Reynolds>200000</Fixed_Reynolds>\n%2\n</Polar>\n</Foil_Polar>\n").arg(type, extra);
+    }
+
+    /** Fills a foil polar with non-default, many-digit values; the type is set first because it resets the Re and Mach input types */
+    void fillFoilPolar(Polar &p, xfl::enumPolarType type)
+    {
+        ValueSource v;
+        p.setType(type);
+        p.setName("Foil polar \"A\" <&>");
+        p.setFoilName("NACA 2412 & co");
+        p.setReynolds(1234567.8901234567);
+        p.setAoaSpec(v.next());
+        p.setMach(v.next());
+        p.setReType(type==xfl::T1POLAR ? 2 : 1);  // differs from the one implied by the type
+        p.setMaType(type==xfl::T1POLAR ? 3 : 2);
+        p.setNCrit(v.next());
+        p.setXTripTop(v.next());
+        p.setXTripBot(v.next());
+        p.setTEFlapAngle(v.next());
+    }
+
+    QStringList diffFoilPolars(Polar const &a, Polar const &b)
+    {
+        QStringList diff;
+        #define CMP(expr) if(!(a.expr == b.expr)) diff.push_back(#expr)
+        CMP(name());
+        CMP(foilName());
+        CMP(type());
+        CMP(BLMethod());
+        CMP(Reynolds());
+        CMP(aoaSpec());
+        CMP(Mach());
+        CMP(ReType());
+        CMP(MaType());
+        CMP(NCrit());
+        CMP(XTripTop());
+        CMP(XTripBot());
+        CMP(TEFlapAngle());
+        #undef CMP
+        return diff;
     }
 
     constexpr int    DAT_PANELS = 60;     /**< nodes of the NACA foil written to the .dat files */
@@ -124,6 +476,19 @@ class TestFlow5Lib : public QObject
         void readFoilFileReversedLoadsLikeNormal();
         void readFoilFileRejectsGarbageLine();
         void foilRePanelLeavesConsistentGeometry();
+        void planePolarXmlRoundTrip_data();
+        void planePolarXmlRoundTrip();
+        void planePolarXmlKeepsAvlEffectiveness();
+        void planePolarXmlKeepsT7Flags();
+        void planePolarXmlKeepsPhiRange();
+        void planePolarXmlRefusesUnknownType();
+        void planePolarXmlRefusesMalformedNumbers_data();
+        void planePolarXmlRefusesMalformedNumbers();
+        void planePolarXmlEmptyOptionalElementKeepsDefault();
+        void planePolarXmlOldFileLoadsWithDefaults();
+        void foilPolarXmlRoundTrip_data();
+        void foilPolarXmlRoundTrip();
+        void foilPolarXmlRefusals();
 };
 
 
@@ -369,6 +734,256 @@ void TestFlow5Lib::foilRePanelLeavesConsistentGeometry()
         QVERIFY(std::fabs(foil.CbLine().at(i).x-ref.CbLine().at(i).x)<GEOM_TOL);
         QVERIFY(std::fabs(foil.CbLine().at(i).y-ref.CbLine().at(i).y)<GEOM_TOL);
     }
+}
+
+
+/** Writes the polar with every definition field set, reads it back, and requires an exact match */
+void TestFlow5Lib::planePolarXmlRoundTrip_data()
+{
+    QTest::addColumn<int>("type");
+    QTest::newRow("T1") << int(xfl::T1POLAR);
+    QTest::newRow("T2") << int(xfl::T2POLAR);
+    QTest::newRow("T3") << int(xfl::T3POLAR);
+    QTest::newRow("T4") << int(xfl::T4POLAR);
+    QTest::newRow("T5") << int(xfl::T5POLAR);
+    QTest::newRow("T6") << int(xfl::T6POLAR);
+    QTest::newRow("T7") << int(xfl::T7POLAR);
+    QTest::newRow("T8") << int(xfl::T8POLAR);
+}
+
+
+void TestFlow5Lib::planePolarXmlRoundTrip()
+{
+    QFETCH(int, type);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    PlanePolar polar;
+    fillPlanePolar(polar, xfl::enumPolarType(type));
+    QString path = dir.filePath("polar.xml");
+    QVERIFY(writePlanePolarXml(polar, path));
+
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(path, error));
+    QVERIFY2(pRead, qPrintable(error));
+    QStringList diff = diffPlanePolars(polar, *pRead);
+    QVERIFY2(diff.isEmpty(), qPrintable("not round-tripped: " + diff.join(", ")));
+}
+
+
+void TestFlow5Lib::planePolarXmlKeepsAvlEffectiveness()
+{
+    QTemporaryDir dir;
+    PlanePolar polar;
+    polar.setType(xfl::T7POLAR);
+    AngleControl avlc("Rudder", {1.0, -2.0});
+    avlc.setEffectiveness(0.8123456789012345);
+    polar.addAVLControl(avlc);
+    QVERIFY(writePlanePolarXml(polar, dir.filePath("p.xml")));
+
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(dir.filePath("p.xml"), error));
+    QVERIFY2(pRead, qPrintable(error));
+    QCOMPARE(pRead->nAVLCtrls(), 1);
+    QVERIFY(pRead->AVLCtrl(0).effectiveness()==0.8123456789012345);  // exact, not QCOMPARE's fuzzy compare
+}
+
+
+void TestFlow5Lib::planePolarXmlKeepsT7Flags()
+{
+    QTemporaryDir dir;
+    PlanePolar polar;
+    polar.setType(xfl::T7POLAR);
+    polar.setAlphaDotDerivatives(true);
+    polar.setDownwashMethod(PlanePolar::DATCOMDOWNWASH);
+    polar.setRegularizedWake(false);
+    QVERIFY(writePlanePolarXml(polar, dir.filePath("p.xml")));
+
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(dir.filePath("p.xml"), error));
+    QVERIFY2(pRead, qPrintable(error));
+    QVERIFY(pRead->bAlphaDotDerivatives());
+    QCOMPARE(int(pRead->downwashMethod()), int(PlanePolar::DATCOMDOWNWASH));
+    QVERIFY(!pRead->bRegularizedWake());
+}
+
+
+void TestFlow5Lib::planePolarXmlKeepsPhiRange()
+{
+    QTemporaryDir dir;
+    PlanePolar polar;
+    polar.setType(xfl::T6POLAR);
+    polar.m_OperatingRange[3].setRange(-12.3456789012345, 23.4567890123456);
+    QVERIFY(writePlanePolarXml(polar, dir.filePath("p.xml")));
+
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(dir.filePath("p.xml"), error));
+    QVERIFY2(pRead, qPrintable(error));
+    QVERIFY(pRead->m_OperatingRange.at(3).ctrlMin()==-12.3456789012345);
+    QVERIFY(pRead->m_OperatingRange.at(3).ctrlMax()==23.4567890123456);
+}
+
+
+void TestFlow5Lib::planePolarXmlRefusesUnknownType()
+{
+    QTemporaryDir dir;
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(writeTextFile(dir, "p.xml", oldPlanePolarXml("FIXEDSPEEDPOLAR2", "")), error));
+    QVERIFY(!pRead);
+    QVERIFY2(error.contains("FIXEDSPEEDPOLAR2"), qPrintable(error));   // the value found
+    QVERIFY2(error.contains("STABILITYPOLAR"), qPrintable(error));     // the accepted values
+}
+
+
+void TestFlow5Lib::planePolarXmlRefusesMalformedNumbers_data()
+{
+    QTest::addColumn<QString>("element");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("tag");   // element named in the error
+    QTest::newRow("required viscous NCrit")  << "<Viscous_Analysis><NCrit>9,x</NCrit></Viscous_Analysis>" << "9,x" << "NCrit";
+    QTest::newRow("required fixed velocity") << "<Fixed_Velocity>fast</Fixed_Velocity>" << "fast" << "Fixed_Velocity";
+    QTest::newRow("optional fixed beta")     << "<Fixed_Beta>1.2.3</Fixed_Beta>" << "1.2.3" << "Fixed_Beta";
+    QTest::newRow("fluid density")           << "<Fluid><Density>abc</Density></Fluid>" << "abc" << "Density";
+    QTest::newRow("wake NX")                 << "<Wake><NX>5.5</NX></Wake>" << "5.5" << "NX";
+    QTest::newRow("inertia mass")            << "<Inertia><Mass>1kg</Mass></Inertia>" << "1kg" << "Mass";
+    QTest::newRow("range")                   << "<Operating_range><Velocity>10 zz</Velocity></Operating_range>" << "zz" << "Velocity";
+    QTest::newRow("cog component")           << "<Inertia><CoG>1, 2, q</CoG></Inertia>" << "q" << "CoG";
+    QTest::newRow("extra drag")              << "<ExtraDrag><Drag>gear, 0.1, oops</Drag></ExtraDrag>" << "oops" << "Drag";
+    QTest::newRow("flap angle")              << "<Flap_settings><Wing_1><flap_1>x1</flap_1></Wing_1></Flap_settings>" << "x1" << "flap_1";
+    QTest::newRow("avl gain")                << "<AVL_controls><Control><Name>c</Name><gains>1 bad</gains></Control></AVL_controls>" << "bad" << "gains";
+    QTest::newRow("units")                   << "UNITS" << "m" << "meter_to_length_unit";  // replaces the value in the file's own Units element
+}
+
+
+void TestFlow5Lib::planePolarXmlRefusesMalformedNumbers()
+{
+    QFETCH(QString, element);
+    QFETCH(QString, text);
+    QFETCH(QString, tag);
+    QTemporaryDir dir;
+    QString error;
+    QString xml = oldPlanePolarXml("FIXEDSPEEDPOLAR", element=="UNITS" ? QString() : element);
+    if(element=="UNITS") xml.replace("<meter_to_length_unit>1<", "<meter_to_length_unit>m<");
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(writeTextFile(dir, "p.xml", xml), error));
+    QVERIFY(!pRead);
+    QVERIFY2(error.contains(tag) && error.contains(text), qPrintable(error));
+}
+
+
+void TestFlow5Lib::planePolarXmlEmptyOptionalElementKeepsDefault()
+{
+    QTemporaryDir dir;
+    QString error;
+    QString extra = "<Fixed_Beta></Fixed_Beta><Alpha_Dot_Derivatives> </Alpha_Dot_Derivatives><Fixed_Phi/>";
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(writeTextFile(dir, "p.xml", oldPlanePolarXml("FIXEDSPEEDPOLAR", extra)), error));
+    QVERIFY2(pRead, qPrintable(error));
+    PlanePolar defaults;
+    QCOMPARE(pRead->betaSpec(), defaults.betaSpec());
+    QCOMPARE(pRead->phi(), defaults.phi());
+}
+
+
+void TestFlow5Lib::planePolarXmlOldFileLoadsWithDefaults()
+{
+    QTemporaryDir dir;
+    QString error;
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(writeTextFile(dir, "p.xml", oldPlanePolarXml("STABILITYPOLAR", "")), error));
+    QVERIFY2(pRead, qPrintable(error));
+    PlanePolar defaults;
+    QCOMPARE(pRead->nAVLCtrls(), 1);
+    QCOMPARE(pRead->AVLCtrl(0).effectiveness(), 1.0);
+    QCOMPARE(pRead->AVLCtrl(0).value(1), -2.5);
+    QCOMPARE(pRead->bAlphaDotDerivatives(), defaults.bAlphaDotDerivatives());
+    QCOMPARE(int(pRead->downwashMethod()), int(defaults.downwashMethod()));
+    QCOMPARE(pRead->bRegularizedWake(), defaults.bRegularizedWake());
+    QCOMPARE(pRead->bViscousLoop(), defaults.bViscousLoop());
+    QCOMPARE(pRead->bTrefftz(), defaults.bTrefftz());
+    QCOMPARE(pRead->bWingTipMi(), defaults.bWingTipMi());
+    QCOMPARE(pRead->bIgnoreBodyPanels(), defaults.bIgnoreBodyPanels());
+    QCOMPARE(int(pRead->boundaryCondition()), int(defaults.boundaryCondition()));
+    QCOMPARE(pRead->betaSpec(), defaults.betaSpec());
+    QCOMPARE(pRead->phi(), defaults.phi());
+    QCOMPARE(pRead->customFuseCf(), defaults.customFuseCf());
+    QCOMPARE(pRead->bAVLDrag(), defaults.bAVLDrag());
+    QCOMPARE(pRead->AVLSpline().ctrlPointCount(), defaults.AVLSpline().ctrlPointCount());
+    QCOMPARE(pRead->m_OperatingRange.at(2).ctrlMax(), 4.0);
+    QCOMPARE(pRead->m_OperatingRange.at(3).ctrlMin(), defaults.m_OperatingRange.at(3).ctrlMin());  // no Phi range in old files
+}
+
+
+void TestFlow5Lib::foilPolarXmlRoundTrip_data()
+{
+    QTest::addColumn<int>("type");
+    QTest::newRow("T1") << int(xfl::T1POLAR);
+    QTest::newRow("T2") << int(xfl::T2POLAR);
+    QTest::newRow("T3") << int(xfl::T3POLAR);
+    QTest::newRow("T4") << int(xfl::T4POLAR);
+}
+
+
+void TestFlow5Lib::foilPolarXmlRoundTrip()
+{
+    QFETCH(int, type);
+    QTemporaryDir dir;
+    Polar polar;
+    fillFoilPolar(polar, xfl::enumPolarType(type));
+
+    QString path = dir.filePath("foilpolar.xml");
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        XmlPolarWriter writer(file);
+        writer.writeXMLPolar(&polar);
+    }
+
+    Polar read;
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    XmlPolarReader reader(file, &read);
+    reader.readXMLPolarFile();
+    QVERIFY2(!reader.hasError(), qPrintable(reader.errorString()));
+    QStringList diff = diffFoilPolars(polar, read);
+    QVERIFY2(diff.isEmpty(), qPrintable("not round-tripped: " + diff.join(", ")));
+}
+
+
+void TestFlow5Lib::foilPolarXmlRefusals()
+{
+    QTemporaryDir dir;
+    auto readError = [&dir](QString const &xml) -> QString
+    {
+        Polar read;
+        QFile file(writeTextFile(dir, "fp.xml", xml));
+        if(!file.open(QIODevice::ReadOnly)) return "cannot open";
+        XmlPolarReader reader(file, &read);
+        reader.readXMLPolarFile();
+        return reader.hasError() ? reader.errorString() : QString();
+    };
+
+    QString error = readError(oldFoilPolarXml("FIXEDSPEED", ""));
+    QVERIFY2(error.contains("FIXEDSPEED") && error.contains("FIXEDAOAPOLAR"), qPrintable(error));
+
+    error = readError(oldFoilPolarXml("FIXEDSPEEDPOLAR", "<Mach>0.x</Mach>"));
+    QVERIFY2(error.contains("Mach") && error.contains("0.x"), qPrintable(error));
+
+    error = readError(oldFoilPolarXml("FIXEDSPEEDPOLAR", "<ReType>1.5</ReType>"));
+    QVERIFY2(error.contains("ReType") && error.contains("1.5"), qPrintable(error));
+
+    error = readError(oldFoilPolarXml("FIXEDSPEEDPOLAR", "<NCrit>abc</NCrit>"));
+    QVERIFY2(error.contains("NCrit") && error.contains("abc"), qPrintable(error));
+
+    // an old file without the optional elements loads with the defaults
+    Polar read;
+    QFile file(writeTextFile(dir, "old.xml", oldFoilPolarXml("FIXEDSPEEDPOLAR", "")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    XmlPolarReader reader(file, &read);
+    reader.readXMLPolarFile();
+    QVERIFY2(!reader.hasError(), qPrintable(reader.errorString()));
+    Polar defaults;
+    QCOMPARE(read.Reynolds(), 200000.0);
+    QCOMPARE(read.Mach(), defaults.Mach());
+    QCOMPARE(read.NCrit(), defaults.NCrit());
+    QCOMPARE(read.XTripTop(), defaults.XTripTop());
 }
 
 
