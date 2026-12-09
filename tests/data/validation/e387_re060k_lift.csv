@@ -1,0 +1,70 @@
+# dataset: E387 lift polar, average Re = 60014
+# source: Williamson, G.A., McGranahan, B.D., Broughton, B.A., Deters, R.W., Brandt, J.B., Selig, M.S., Summary of Low-Speed Airfoil Data, Vol. 5, 2012 (archive file e387_lift.dat); online https://m-selig.ae.illinois.edu/uiuc_lsat.html
+# archive: https://m-selig.ae.illinois.edu/pd/pub/lsat/ (volume0N.zip)
+# licence: UIUC LSAT data are copyrighted but free to copy and use with citation of the volume and the
+#   UIUC Low-Speed Airfoil Test program; no restrictions on recipients (README0N.TXT / GPL.TXT in archive)
+# conditions: UIUC low-speed wind tunnel, 1-ft chord model; model builder Y. Tinel; clean; Tu not stated in data file
+# units: alpha in deg; cl, cd, cm dimensionless (as given in source)
+# extraction: scripts/extract_uiuc_lsat.py; numbers copied unchanged from source tables
+alpha_deg,cl,cm
+-10.25,-0.46,0.0301
+-9.22,-0.46,0.0271
+-8.15,-0.44,0.017
+-7.15,-0.37,-0.0058
+-6.21,-0.34,-0.0314
+-5.23,-0.25,-0.0591
+-4.18,-0.16,-0.066
+-3.21,-0.05,-0.0709
+-2.16,0.07,-0.0822
+-1.13,0.19,-0.0886
+-0.08,0.34,-0.1055
+0.95,0.43,-0.1045
+1.88,0.52,-0.1201
+2.96,0.57,-0.1038
+3.97,0.61,-0.1051
+4.95,0.66,-0.1035
+5.97,0.75,-0.1095
+6.96,0.79,-0.1102
+8.12,1.15,-0.0823
+9.15,1.21,-0.0701
+10.18,1.25,-0.0666
+11.11,1.26,-0.0602
+12.16,1.28,-0.0573
+13.13,1.27,-0.0546
+14.12,1.25,-0.0773
+15.01,1.14,-0.1623
+16.05,1.14,-0.1683
+17.03,1.18,-0.1854
+18.03,1.17,-0.1842
+18.94,1.18,-0.1895
+20.02,1.18,-0.193
+19.54,1.13,-0.1721
+18.51,1.15,-0.1723
+17.52,1.1,-0.1589
+16.6,1.12,-0.1525
+15.58,1.12,-0.1395
+14.64,1.14,-0.1107
+13.67,1.24,-0.0564
+12.7,1.23,-0.0511
+11.63,1.24,-0.0536
+10.65,1.23,-0.0612
+9.67,1.2,-0.0657
+8.66,1.16,-0.0693
+7.58,1.04,-0.081
+6.48,0.73,-0.1056
+5.46,0.67,-0.1042
+4.47,0.63,-0.1049
+3.42,0.55,-0.1028
+2.44,0.51,-0.0988
+1.44,0.45,-0.0873
+0.39,0.35,-0.098
+-0.61,0.22,-0.0863
+-1.64,0.09,-0.0833
+-2.63,-0.04,-0.0764
+-3.73,-0.16,-0.0678
+-4.73,-0.24,-0.0644
+-5.74,-0.33,-0.042
+-6.68,-0.4,-0.0041
+-7.6,-0.44,0.021
+-8.67,-0.48,0.0336
+-9.69,-0.48,0.0406

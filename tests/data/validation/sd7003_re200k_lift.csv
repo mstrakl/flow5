@@ -1,0 +1,42 @@
+# dataset: SD7003 lift polar, average Re = 203400
+# source: Selig, M.S., Guglielmo, J.J., Broeren, A.P., Giguere, P., Summary of Low-Speed Airfoil Data, Vol. 1, SoarTech Publications, Virginia Beach, VA, 1995 (archive file LIFT01.TXT); online https://m-selig.ae.illinois.edu/uiuc_lsat.html
+# archive: https://m-selig.ae.illinois.edu/pd/pub/lsat/ (volume0N.zip)
+# licence: UIUC LSAT data are copyrighted but free to copy and use with citation of the volume and the
+#   UIUC Low-Speed Airfoil Test program; no restrictions on recipients (README0N.TXT / GPL.TXT in archive)
+# conditions: UIUC low-speed wind tunnel, 1-ft chord model; model builder M. Allen; clean; Tu not stated in data file
+# units: alpha in deg; cl, cd, cm dimensionless (as given in source)
+# extraction: scripts/extract_uiuc_lsat.py; numbers copied unchanged from source tables
+alpha_deg,cl
+-6.27,-0.453
+-4.67,-0.302
+-2.83,-0.124
+-1.7,-0.023
+0.05,0.169
+1.56,0.322
+3.1,0.478
+4.64,0.635
+5.95,0.76
+7.53,0.905
+9,1.019
+10.54,1.11
+11.87,0.985
+14,0.981
+15.27,0.959
+16.68,0.943
+18.21,0.922
+16.44,0.956
+14.9,0.943
+13.18,0.965
+12.06,0.98
+10.53,1.109
+9.08,1.023
+7.59,0.91
+6.09,0.775
+4.58,0.628
+2.86,0.452
+1.38,0.299
+-0.15,0.139
+-1.65,-0.028
+-3.23,-0.171
+-4.81,-0.326
+-6.27,-0.462

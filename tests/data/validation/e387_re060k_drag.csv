@@ -1,0 +1,26 @@
+# dataset: E387 drag polar, average Re = 59889
+# source: Williamson, G.A., McGranahan, B.D., Broughton, B.A., Deters, R.W., Brandt, J.B., Selig, M.S., Summary of Low-Speed Airfoil Data, Vol. 5, 2012 (archive file e387_drag.dat); online https://m-selig.ae.illinois.edu/uiuc_lsat.html
+# archive: https://m-selig.ae.illinois.edu/pd/pub/lsat/ (volume0N.zip)
+# licence: UIUC LSAT data are copyrighted but free to copy and use with citation of the volume and the
+#   UIUC Low-Speed Airfoil Test program; no restrictions on recipients (README0N.TXT / GPL.TXT in archive)
+# conditions: UIUC low-speed wind tunnel, 1-ft chord model; model builder Y. Tinel; clean; Tu not stated in data file
+# units: alpha in deg; cl, cd, cm dimensionless (as given in source)
+# extraction: scripts/extract_uiuc_lsat.py; numbers copied unchanged from source tables
+alpha_deg,cl,cd
+-5.11,-0.238,0.0489
+-4.15,-0.155,0.0329
+-3.07,-0.036,0.0252
+-2.04,0.084,0.0273
+-1,0.207,0.0214
+-0.01,0.348,0.0269
+1.06,0.442,0.0308
+2.03,0.53,0.0346
+3.06,0.571,0.041
+4.1,0.619,0.0485
+5.11,0.669,0.058
+6.11,0.752,0.061
+7.09,0.829,0.0572
+8.19,1.157,0.0391
+9.24,1.212,0.0267
+10.2,1.245,0.035
+11.26,1.261,0.0486
