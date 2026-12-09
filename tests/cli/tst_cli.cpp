@@ -859,16 +859,16 @@ void TestCli::foilReplaceReportsPlanes()
     QCOMPARE(r.json["planes_using_foil"].toArray().size(), 1);
     QCOMPARE(r.json["planes_using_foil"].toArray().first().toString(), QString("Test plane"));
     QCOMPARE(r.json["foil_polars_deleted"].toInt(), 0);
-    // as in the GUI, plane results are not deleted: reported as kept, with a warning that they are outdated
-    QCOMPARE(r.json["plane_polars_kept"].toInt(), 1);
-    QCOMPARE(r.json["plane_operating_points_kept"].toInt(), N_OPPS);
-    QVERIFY(!r.json["warnings"].toArray().isEmpty());
+    // results of planes using the foil were computed with the old geometry: deleted, polars kept and emptied
+    QCOMPARE(r.json["plane_polars_kept_emptied"].toInt(), 1);
+    QCOMPARE(r.json["plane_operating_points_deleted"].toInt(), N_OPPS);
     QCOMPARE(fileBytes(m_project), projectBytes);
 
     CliRun info = runCli({"info", out});
     QCOMPARE(info.json["foils"].toArray().size(), 2);
     QVERIFY(std::fabs(infoFoil(out, "NACA 2412")["max_thickness_frac_chord"].toDouble()-0.10)<PROP_TOL);
-    QCOMPARE(info.json["plane_polars"].toArray().first().toObject()["operating_points"].toInt(), N_OPPS);
+    QCOMPARE(info.json["plane_polars"].toArray().size(), 1);
+    QCOMPARE(info.json["plane_polars"].toArray().first().toObject()["operating_points"].toInt(), 0);
 
     // a foil that no plane uses: no plane in the report
     r = runCli({"foil", "naca", "4412", "--project", m_project, "--name", "Unused", "--save", path("u.fl5")});

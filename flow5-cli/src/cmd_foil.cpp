@@ -320,7 +320,7 @@ namespace
             {
                 if(!p.hasFlag("--replace"))
                     return fail(QString("foil '%1' already exists in the project; use --name <new name> or --replace "
-                                        "(replacing deletes its foil polars and operating points)").arg(name));
+                                        "(replacing deletes its foil polars and operating points, and the results of planes using it)").arg(name));
 
                 int nPolars = 0, nOpps = 0;
                 for(Polar const *pPolar : Objects2d::polars())         if(pPolar->foilName()==stdName) nPolars++;
@@ -336,13 +336,17 @@ namespace
                 r.json["foil_polars_deleted"] = nPolars;
                 r.json["foil_operating_points_deleted"] = nOpps;
                 r.json["planes_using_foil"] = QJsonArray::fromStringList(planes);
-                // as in the GUI: planes refer to the foil by name, so they use the new geometry; their results are not deleted
-                r.json["plane_polars_kept"] = nPlanePolars;
-                r.json["plane_operating_points_kept"] = nPlaneOpps;
+                // planes refer to the foil by name, so they get the new geometry: their results were computed with the
+                // old foil and are deleted, the polars kept and emptied (same rule as plane put --replace).
+                // The GUI keeps these results; the CLI does not, so a saved project never holds stale plane results.
+                for(Plane *pPlane : Objects3d::planes())
+                    if(planes.contains(QString::fromStdString(pPlane->name()))) Objects3d::deletePlaneResults(pPlane, false);
+                r.json["plane_polars_kept_emptied"] = nPlanePolars;
+                r.json["plane_operating_points_deleted"] = nPlaneOpps;
                 ctx.err << "replacing foil '" << name << "': " << nPolars << " foil polar(s) and " << nOpps << " operating point(s) deleted\n";
                 if(!planes.isEmpty())
-                    ctx.warnings.append(QString("planes using this foil: %1. Their %2 polar(s) and %3 operating point(s) were NOT deleted (the GUI does not either) "
-                                                "but were computed with the old foil: rerun them").arg(planes.join(", ")).arg(nPlanePolars).arg(nPlaneOpps));
+                    ctx.err << "planes using this foil: " << planes.join(", ") << ": " << nPlanePolars << " polar(s) emptied, "
+                            << nPlaneOpps << " operating point(s) deleted; rerun them\n";
             }
         }
 
