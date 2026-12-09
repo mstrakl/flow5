@@ -49,6 +49,26 @@ namespace
              "write an xfl plane to a plane XML file (SI units, foils referenced by name)"},
             {"plane put", "plane put <project.fl5> <file.xml> --save <out.fl5> [--replace] [--force]",
              "import a plane XML into a copy of the project; --replace replaces a plane of the same name, keeping its polars emptied"},
+            {"foil get", "foil get <project.fl5> --foil <name> -o <out.dat> [--force]",
+             "export a foil of a project to a .dat file (7 decimals)"},
+            {"foil import", "foil import <project.fl5> <file.dat> --save <out.fl5> [--name <name>] [--replace] [--force]",
+             "add the foil of a .dat file to a copy of the project"},
+            {"foil naca", "foil naca <4 or 5 digits> [--panels N] [--name <name>] [--project <in.fl5>] (--save <out.fl5> | -o <out.dat>) [--replace] [--force]",
+             "NACA 4/5 digit foil (default 100 nodes, name 'NACA dddd'); with --save and no --project a new project with this foil is created"},
+            {"foil flap", "foil flap <source> (--te|--le) --hinge-x <frac chord> [--hinge-y <frac thickness>] [--angle-deg a] [--permanent] | --off  <targets>",
+             "define or remove a flap hinge (angle 0: the deflection comes from the polars); +angle is down; --permanent bakes a TE deflection into the geometry"},
+            {"foil repanel", "foil repanel <source> --panels N [--amplitude 0..1] | --xfoil [--cv-par ..]  <targets>",
+             "repanel with the foil spline (bunch amplitude) or with XFoil paneling"},
+            {"foil normalize", "foil normalize <source> [--derotate] <targets>",
+             "chord to length 1 with the leading edge at the origin; --derotate first aligns the chord with x"},
+            {"foil set", "foil set <source> [--thickness t] [--x-thickness x] [--camber c] [--x-camber x] <targets>",
+             "set max thickness / camber and their positions (fractions of the chord)"},
+            {"foil tegap", "foil tegap <source> --gap <frac chord> [--blend <0..0.99>] <targets>",
+             "set the trailing edge gap, blended exponentially along the chord"},
+            {"foil le", "foil le <source> --radius-factor f [--blend <frac chord>] <targets>",
+             "scale the leading edge radius (thickness near the LE) by about f"},
+            {"foil interpolate", "foil interpolate (<project.fl5> --foil-a A --foil-b B | <a.dat> <b.dat>) --frac f <targets>",
+             "interpolate two foils: (1-f)*A + f*B, same node count required"},
         };
         return list;
     }
@@ -69,7 +89,8 @@ namespace
         r.json["commands"] = arr;
         r.json["usage"] = "flow5-cli <command> [args]";
         r.json["output"] = "one JSON object on stdout; messages on stderr; exit codes 0 ok, 1 command failed, 2 usage error";
-        r.json["units"] = "SI (m, kg, deg); XML files are written and read in SI";
+        r.json["units"] = "SI (m, kg, deg); XML files are written and read in SI; foil quantities are fractions of the chord";
+        r.json["foil_targets"] = "foil commands need --save <out.fl5> and/or -o <out.dat>; sources: <project.fl5> --foil <name>, or a .dat file";
         return r;
     }
 
@@ -105,6 +126,20 @@ namespace
                 return sub=="get" ? cli::cmdPlaneGet(subArgs, ctx) : cli::cmdPlanePut(subArgs, ctx);
             }
             return cli::usageError(QString("plane: unknown subcommand '%1' (expected: get or put)").arg(sub));
+        }
+        if(cmd=="foil")
+        {
+            QString choices = cli::foilSubcommands().join(", ");
+            if(rest.isEmpty()) return cli::usageError(QString("foil: missing subcommand (expected: %1)").arg(choices));
+            QString sub = rest.first();
+            QStringList subArgs = rest.mid(1);
+            if(isHelp(sub)) return helpResult();
+            if(subArgs.size()==1 && isHelp(subArgs.first()))
+            {
+                if(!cli::foilSubcommands().contains(sub)) return cli::usageError(QString("foil: unknown subcommand '%1' (expected: %2)").arg(sub, choices));
+                return helpResult("foil "+sub);
+            }
+            return cli::cmdFoil(sub, subArgs, ctx);
         }
         return cli::usageError(QString("unknown command '%1'; run 'flow5-cli --help' for the list of commands").arg(cmd));
     }

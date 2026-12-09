@@ -51,14 +51,6 @@
 
 namespace
 {
-    /** True if both paths designate the same existing file (symbolic and hard links included) */
-    bool sameFile(QString const &a, QString const &b)
-    {
-        std::error_code ec;
-        bool bSame = std::filesystem::equivalent(a.toStdString(), b.toStdString(), ec);
-        return !ec && bSame;
-    }
-
     /** Names of the foils used by the sections of the plane's wings that are not in the project, without duplicates */
     QStringList missingFoils(PlaneXfl const *pPlane)
     {
@@ -212,23 +204,8 @@ cli::Result cli::cmdPlanePut(QStringList const &args, Context &ctx)
     // takes ownership: an existing plane of the same name is deleted, its polars are kept and emptied
     Objects3d::addPlane(pNewPlane.release());
 
-    // save to a temporary file first, so that a failure never leaves a truncated project under the requested name
-    QString tmpPath = savePath + ".tmp";
-    if(!io::saveProject(tmpPath.toStdString(), log))
-    {
-        QFile::remove(tmpPath);
-        return fail(QString("could not save the project: %1").arg(QString::fromStdString(log).trimmed()));
-    }
-    if(QFileInfo::exists(savePath) && !QFile::remove(savePath))
-    {
-        QFile::remove(tmpPath);
-        return fail(QString("could not overwrite %1").arg(savePath));
-    }
-    if(!QFile::rename(tmpPath, savePath))
-    {
-        QFile::remove(tmpPath);
-        return fail(QString("could not move the saved project to %1").arg(savePath));
-    }
+    err = saveProjectAtomic(savePath);
+    if(!err.isEmpty()) return fail(err);
 
     ctx.err << "project saved to " << savePath << "\n";
     r.json["saved"] = QFileInfo(savePath).absoluteFilePath();

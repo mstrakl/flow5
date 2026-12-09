@@ -76,32 +76,6 @@ namespace
         }
     }
 
-    QJsonObject flapJson(cli::Context &ctx, QString const &foilName, bool bFlap, double xHinge, double yHinge, double angle_deg)
-    {
-        QJsonObject f;
-        f["enabled"] = bFlap;
-        f["hinge_x_frac_chord"] = ctx.num(xHinge, foilName+" flap hinge x");
-        f["hinge_y_frac_height"] = ctx.num(yHinge, foilName+" flap hinge y");
-        f["angle_deg"] = ctx.num(angle_deg, foilName+" flap angle");
-        return f;
-    }
-
-    QJsonObject foilJson(cli::Context &ctx, Foil const *pFoil)
-    {
-        QString name = QString::fromStdString(pFoil->name());
-        QJsonObject o;
-        o["name"] = name;
-        o["nodes"] = pFoil->nNodes();
-        // thickness, camber and positions are fractions of the chord (chord = 1 in the foil frame)
-        o["max_thickness_frac_chord"]   = ctx.num(pFoil->maxThickness(), name+" max thickness");
-        o["x_max_thickness_frac_chord"] = ctx.num(pFoil->xThickness(),   name+" x of max thickness");
-        o["max_camber_frac_chord"]      = ctx.num(pFoil->maxCamber(),    name+" max camber");
-        o["x_max_camber_frac_chord"]    = ctx.num(pFoil->xCamber(),      name+" x of max camber");
-        o["te_flap"] = flapJson(ctx, name, pFoil->hasTEFlap(), pFoil->TEXHinge(), pFoil->TEYHinge(), pFoil->TEFlapAngle());
-        o["le_flap"] = flapJson(ctx, name, pFoil->hasLEFlap(), pFoil->LEXHinge(), pFoil->LEYHinge(), pFoil->LEFlapAngle());
-        return o;
-    }
-
     QJsonObject foilPolarJson(cli::Context &ctx, Polar const *pPolar)
     {
         QString name = QString::fromStdString(pPolar->name());
@@ -199,7 +173,7 @@ cli::Result cli::cmdInfo(QStringList const &args, Context &ctx)
     r.json["units"] = "SI: lengths m, areas m2, masses kg, angles deg, chord fractions dimensionless";
 
     QJsonArray foils;
-    for(Foil const *pFoil : Objects2d::foils()) foils.append(foilJson(ctx, pFoil));
+    for(Foil const *pFoil : Objects2d::foils()) foils.append(cli::foilJson(ctx, pFoil));
     r.json["foils"] = foils;
 
     QJsonArray foilPolars;

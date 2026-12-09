@@ -26,10 +26,13 @@
 #include <cmath>
 #include <filesystem>
 
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 
 #include <api/api.h>
 #include <api/fl5core.h>
+#include <api/foil.h>
 #include <api/flow5-io.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
@@ -149,4 +152,67 @@ QString cli::planeNamesList()
 QString cli::versionString()
 {
     return QString("%1.%2").arg(MAJOR_VERSION).arg(MINOR_VERSION);
+}
+
+
+bool cli::sameFile(QString const &a, QString const &b)
+{
+    std::error_code ec;
+    bool bSame = std::filesystem::equivalent(a.toStdString(), b.toStdString(), ec);
+    return !ec && bSame;
+}
+
+
+QString cli::saveProjectAtomic(QString const &path)
+{
+    std::string log;
+    QString tmpPath = path + ".tmp";
+    if(!io::saveProject(tmpPath.toStdString(), log))
+    {
+        QFile::remove(tmpPath);
+        return QString("could not save the project: %1").arg(QString::fromStdString(log).trimmed());
+    }
+    if(QFileInfo::exists(path) && !QFile::remove(path))
+    {
+        QFile::remove(tmpPath);
+        return QString("could not overwrite %1").arg(path);
+    }
+    if(!QFile::rename(tmpPath, path))
+    {
+        QFile::remove(tmpPath);
+        return QString("could not move the saved project to %1").arg(path);
+    }
+    return QString();
+}
+
+
+namespace
+{
+    QJsonObject flapJson(cli::Context &ctx, QString const &foilName, bool bFlap, double xHinge, double yHinge, double angle_deg)
+    {
+        QJsonObject f;
+        f["enabled"] = bFlap;
+        f["hinge_x_frac_chord"] = ctx.num(xHinge, foilName+" flap hinge x");
+        f["hinge_y_frac_height"] = ctx.num(yHinge, foilName+" flap hinge y");
+        f["angle_deg"] = ctx.num(angle_deg, foilName+" flap angle");
+        return f;
+    }
+}
+
+
+QJsonObject cli::foilJson(Context &ctx, Foil const *pFoil)
+{
+    QString name = QString::fromStdString(pFoil->name());
+    QJsonObject o;
+    o["name"] = name;
+    o["nodes"] = pFoil->nNodes();
+    // thickness, camber, gap and positions are fractions of the chord (chord = 1 in the foil frame)
+    o["max_thickness_frac_chord"]   = ctx.num(pFoil->maxThickness(), name+" max thickness");
+    o["x_max_thickness_frac_chord"] = ctx.num(pFoil->xThickness(),   name+" x of max thickness");
+    o["max_camber_frac_chord"]      = ctx.num(pFoil->maxCamber(),    name+" max camber");
+    o["x_max_camber_frac_chord"]    = ctx.num(pFoil->xCamber(),      name+" x of max camber");
+    o["te_gap_frac_chord"]          = ctx.num(pFoil->TEGap(),        name+" TE gap");
+    o["te_flap"] = flapJson(ctx, name, pFoil->hasTEFlap(), pFoil->TEXHinge(), pFoil->TEYHinge(), pFoil->TEFlapAngle());
+    o["le_flap"] = flapJson(ctx, name, pFoil->hasLEFlap(), pFoil->LEXHinge(), pFoil->LEYHinge(), pFoil->LEFlapAngle());
+    return o;
 }

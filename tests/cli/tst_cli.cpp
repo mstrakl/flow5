@@ -24,13 +24,15 @@
 
 
 /**
- * Headless tests of flow5-cli: the plane XML round trip and the commands info, plane get and plane put,
+ * Headless tests of flow5-cli: the plane XML round trip and the commands info, plane get, plane put and foil,
  * run in-process through cli::run(). Files are written in a temporary directory only.
  */
 
 #include <cmath>
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -39,6 +41,8 @@
 #include <QTest>
 
 #include <api/api.h>
+#include <api/foil.h>
+#include <api/objects2d_globals.h>
 #include <api/flow5-io.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
@@ -101,6 +105,60 @@ namespace
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
         f.write(text.toUtf8());
     }
+
+    using Coords = std::vector<std::pair<double,double>>;
+
+    constexpr double DAT_TOL = 1.e-7;          /**< Foil::exportFoilToDat writes 7 decimals: error <= 5e-8, doubled for a second rounding */
+    constexpr double PROP_TOL = 1.e-4;         /**< thickness and camber requested through foil::scaleFoil: observed error < 1e-5 */
+    constexpr double POS_TOL = 0.02;           /**< positions of the maxima are taken on camber line points, spacing up to ~0.03 chord */
+
+    /** The coordinates of a .dat file (first line: name) */
+    Coords readDat(QString const &path, QString *pName = nullptr)
+    {
+        Coords c;
+        QStringList lines = QString::fromUtf8(fileBytes(path)).split('\n', Qt::SkipEmptyParts);
+        if(!lines.isEmpty() && pName) *pName = lines.first().trimmed();
+        for(int i=1; i<lines.size(); i++)
+        {
+            QStringList v = lines.at(i).simplified().split(' ');
+            if(v.size()==2) c.push_back({v.at(0).toDouble(), v.at(1).toDouble()});
+        }
+        return c;
+    }
+
+    /** Largest coordinate difference of two foils with the same number of points; 1e9 if the sizes differ */
+    double maxDiff(Coords const &a, Coords const &b)
+    {
+        if(a.size()!=b.size() || a.empty()) return 1.e9;
+        double d = 0;
+        for(size_t i=0; i<a.size(); i++) d = std::max(d, std::max(std::fabs(a[i].first-b[i].first), std::fabs(a[i].second-b[i].second)));
+        return d;
+    }
+
+    Coords coordsOf(Foil const &foil)
+    {
+        Coords c;
+        for(int i=0; i<foil.nNodes(); i++) c.push_back({foil.x(i), foil.y(i)});
+        return c;
+    }
+
+    /** Loads a project into the object stores (the test's cleanup() empties them) */
+    bool loadInMemory(QString const &project)
+    {
+        std::string log;
+        return io::loadProject(project.toStdString(), log);
+    }
+
+    QJsonObject foilOf(CliRun const &r) {return r.json["foil"].toObject();}
+
+    /** The foil of that name in the info of a project */
+    QJsonObject infoFoil(QString const &project, QString const &name)
+    {
+        CliRun info = runCli({"info", project});
+        for(QJsonValue const &v : info.json["foils"].toArray())
+            if(v.toObject()["name"].toString()==name) return v.toObject();
+        return QJsonObject();
+    }
 }
 
 
@@ -131,6 +189,21 @@ class TestCli : public QObject
         void putReplaceKeepsPolarsEmptied();
         void putAddsANewPlane();
         void putRefusesExistingOutputWithoutForce();
+
+        void foilNacaMatchesKnownValues();
+        void foilNacaTargets();
+        void foilGetImportRoundTrip();
+        void foilImportNamesAFoilWithoutNameLine();
+        void foilRepanelGivesRequestedNodes();
+        void foilSetGivesRequestedValues();
+        void foilFlapAngleZeroKeepsGeometry();
+        void foilFlapPositiveAngleIsDownAndMatchesTheGuiSequence();
+        void foilFlapOffAndLE();
+        void foilNormalizeScaledFoil();
+        void foilTEGapAndLE();
+        void foilInterpolate();
+        void foilReplaceReportsPlanes();
+        void foilRefusals();
 };
 
 
@@ -138,6 +211,7 @@ void TestCli::init()
 {
     // fixed project for the tests of the commands; recreated for each test, the object stores are emptied afterwards
     QVERIFY(m_dir.isValid());
+    for(QFileInfo const &fi : QDir(m_dir.path()).entryInfoList(QDir::Files)) QFile::remove(fi.absoluteFilePath()); // outputs of the previous test
     PlaneXfl *pPlane = fixture::makePlane("Test plane");
     fixture::runT1Polar(pPlane, ALPHAS_DEG);
     QCOMPARE(Objects3d::nPOpps(), N_OPPS);
@@ -275,7 +349,10 @@ void TestCli::usageErrors()
 
     CliRun r = runCli({"--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
-    QCOMPARE(r.json["commands"].toArray().size(), 3);
+    QCOMPARE(r.json["commands"].toArray().size(), 3+10);   // info, plane get/put, and the 10 foil commands
+    r = runCli({"foil", "flap", "--help"});
+    QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
+    QCOMPARE(r.json["commands"].toArray().size(), 1);
 }
 
 
@@ -420,6 +497,430 @@ void TestCli::putRefusesExistingOutputWithoutForce()
     QCOMPARE(r.code, cli::EXIT_FAILED);
     QVERIFY(r.json["error"].toString().contains("--force"));
     QCOMPARE(fileBytes(out), QByteArray("precious"));
+}
+
+
+// ---------------------------------------------------------------------------------------------------- foil commands
+// The project of init() holds the foils "NACA 2412" (main wing) and "NACA 0009" (elevator, fin) and the plane
+// "Test plane", whose T1 polar has N_OPPS operating points; there are no foil polars.
+
+
+void TestCli::foilNacaMatchesKnownValues()
+{
+    QString dat = path("naca2412.dat");
+    CliRun r = runCli({"foil", "naca", "2412", "-o", dat});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject f = foilOf(r);
+    QCOMPARE(f["name"].toString(), QString("NACA 2412"));
+    QVERIFY(std::abs(f["nodes"].toInt()-100)<=1);   // 100 panels: the library builds 2*(100/2)-1 nodes
+    // NACA 2412: 2 % camber at 40 % chord, 12 % thickness at 30 % chord (analytic)
+    QVERIFY(std::fabs(f["max_camber_frac_chord"].toDouble()-0.02)<PROP_TOL);
+    QVERIFY(std::fabs(f["x_max_camber_frac_chord"].toDouble()-0.4)<POS_TOL);
+    QVERIFY(std::fabs(f["max_thickness_frac_chord"].toDouble()-0.12)<PROP_TOL);
+    QVERIFY(std::fabs(f["x_max_thickness_frac_chord"].toDouble()-0.3)<POS_TOL);
+    QVERIFY(!f["te_flap"].toObject()["enabled"].toBool());
+
+    QString name;
+    Coords c = readDat(dat, &name);
+    QCOMPARE(name, QString("NACA 2412"));
+    QCOMPARE(int(c.size()), f["nodes"].toInt());
+
+    // the same call as the NACA dialog
+    Foil ref;
+    QVERIFY(Objects2d::makeNacaFoil(&ref, 2412, 100));
+    QVERIFY(maxDiff(c, coordsOf(ref))<DAT_TOL);
+
+    // 5 digits, panels, and bad input
+    r = runCli({"foil", "naca", "23012", "--panels", "60", "-o", path("n5.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["name"].toString(), QString("NACA 23012"));
+    QVERIFY(std::abs(foilOf(r)["nodes"].toInt()-60)<=1);
+    QCOMPARE(runCli({"foil", "naca", "24", "-o", path("x.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "naca", "24a2", "-o", path("x.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "naca", "2412", "--panels", "5", "-o", path("x.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "naca", "2412"}).code, cli::EXIT_USAGE); // no target
+    QVERIFY(!QFileInfo::exists(path("x.dat")));
+}
+
+
+void TestCli::foilNacaTargets()
+{
+    // no project: a new project that contains just the foil
+    QString out = path("new.fl5");
+    CliRun r = runCli({"foil", "naca", "4412", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["new_project"].toBool());
+    CliRun info = runCli({"info", out});
+    QCOMPARE(info.json["foils"].toArray().size(), 1);
+    QCOMPARE(info.json["planes"].toArray().size(), 0);
+
+    // added to a copy of a project, with a name; the input is untouched
+    QByteArray projectBytes = fileBytes(m_project);
+    out = path("added.fl5");
+    r = runCli({"foil", "naca", "4412", "--project", m_project, "--name", "My 4412", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!r.json["new_project"].toBool());
+    QVERIFY(!infoFoil(out, "My 4412").isEmpty());
+    QCOMPARE(runCli({"info", out}).json["foils"].toArray().size(), 3);
+    QCOMPARE(runCli({"info", out}).json["planes"].toArray().size(), 1);
+    QCOMPARE(fileBytes(m_project), projectBytes);
+
+    // the name of an existing foil needs --replace
+    r = runCli({"foil", "naca", "2412", "--project", m_project, "--save", path("dup.fl5")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--replace"));
+    QVERIFY(!QFileInfo::exists(path("dup.fl5")));
+}
+
+
+void TestCli::foilGetImportRoundTrip()
+{
+    QString dat = path("get.dat");
+    CliRun r = runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", dat});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QString name;
+    Coords original = readDat(dat, &name);
+    QCOMPARE(name, QString("NACA 2412"));
+
+    // against the foil in memory: only the 7 decimals of the writer differ
+    QVERIFY(loadInMemory(m_project));
+    Foil const *pFoil = Objects2d::foil("NACA 2412");
+    QVERIFY(pFoil);
+    QVERIFY(maxDiff(original, coordsOf(*pFoil))<DAT_TOL/2.0+1.e-9);
+    globals::deleteObjects();
+
+    // import under another name, export again: the coordinates are unchanged
+    QString out = path("imported.fl5");
+    r = runCli({"foil", "import", m_project, dat, "--name", "Imported", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["name"].toString(), QString("Imported"));
+    QString dat2 = path("get2.dat");
+    r = runCli({"foil", "get", out, "--foil", "Imported", "-o", dat2});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(maxDiff(original, readDat(dat2))<DAT_TOL);
+
+    // the .dat name is used by default, and an existing foil is only replaced on request
+    r = runCli({"foil", "import", m_project, dat, "--save", path("same.fl5")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    r = runCli({"foil", "import", m_project, dat, "--save", path("same.fl5"), "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["replaced"].toBool());
+}
+
+
+void TestCli::foilImportNamesAFoilWithoutNameLine()
+{
+    QString src = path("get.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", src}).json["ok"].toBool());
+    QStringList lines = QString::fromUtf8(fileBytes(src)).split('\n');
+    lines.removeFirst();
+    QString noName = path("My foil.dat");
+    writeText(noName, lines.join('\n'));
+
+    CliRun r = runCli({"foil", "import", m_project, noName, "--save", path("o.fl5")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["name"].toString(), QString("My foil")); // the file's base name, not the full path
+    QVERIFY(!r.json["warnings"].toArray().isEmpty());
+}
+
+
+void TestCli::foilRepanelGivesRequestedNodes()
+{
+    QString dat = path("rp.dat");
+    CliRun r = runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "60", "-o", dat});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["nodes"].toInt(), 60);
+    QCOMPARE(int(readDat(dat).size()), 60);
+    QVERIFY(std::fabs(foilOf(r)["max_thickness_frac_chord"].toDouble()-0.12)<2.e-3); // geometry kept, spline resampled
+    QVERIFY(std::fabs(foilOf(r)["max_camber_frac_chord"].toDouble()-0.02)<2.e-3);
+
+    // XFoil paneling
+    r = runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "80", "--xfoil", "-o", dat, "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(foilOf(r)["nodes"].toInt(), 80);
+    QVERIFY(std::fabs(foilOf(r)["max_thickness_frac_chord"].toDouble()-0.12)<2.e-3);
+
+    QCOMPARE(runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "2", "-o", dat, "--force"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "400", "--xfoil", "-o", dat, "--force"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "60", "--amplitude", "1.5", "-o", dat, "--force"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "repanel", m_project, "--foil", "NACA 2412", "--panels", "60", "--cv-par", "2", "-o", dat, "--force"}).code, cli::EXIT_USAGE); // --xfoil only
+}
+
+
+void TestCli::foilSetGivesRequestedValues()
+{
+    CliRun r = runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "0.09", "--camber", "0.03", "-o", path("s.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject f = foilOf(r);
+    QVERIFY(std::fabs(f["max_thickness_frac_chord"].toDouble()-0.09)<PROP_TOL);
+    QVERIFY(std::fabs(f["max_camber_frac_chord"].toDouble()-0.03)<PROP_TOL);
+
+    // the same call as the scale dialog
+    QVERIFY(loadInMemory(m_project));
+    Foil ref;
+    ref.copy(Objects2d::foil("NACA 2412"));
+    foil::scaleFoil(&ref, 0.03, ref.xCamber(), 0.09, ref.xThickness());
+    ref.initGeometry();
+    globals::deleteObjects();
+    QVERIFY(maxDiff(readDat(path("s.dat")), coordsOf(ref))<DAT_TOL);
+
+    QCOMPARE(runCli({"foil", "set", m_project, "--foil", "NACA 2412", "-o", path("s2.dat")}).code, cli::EXIT_USAGE);                  // nothing to set
+    QCOMPARE(runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "nan", "-o", path("s2.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "0.9", "-o", path("s2.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "abc", "-o", path("s2.dat")}).code, cli::EXIT_USAGE);
+    QVERIFY(!QFileInfo::exists(path("s2.dat")));
+}
+
+
+void TestCli::foilFlapAngleZeroKeepsGeometry()
+{
+    QString src = path("src.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", src}).json["ok"].toBool());
+
+    QString out = path("flap.fl5");
+    CliRun r = runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--te", "--hinge-x", "0.75", "--hinge-y", "0.5", "--angle-deg", "0",
+                       "--name", "NACA 2412 flap", "--save", out, "-o", path("flap.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject te = foilOf(r)["te_flap"].toObject();
+    QVERIFY(te["enabled"].toBool());
+    QCOMPARE(te["hinge_x_frac_chord"].toDouble(), 0.75);
+    QCOMPARE(te["hinge_y_frac_height"].toDouble(), 0.5);
+    QCOMPARE(te["angle_deg"].toDouble(), 0.0);
+    QVERIFY(maxDiff(readDat(src), readDat(path("flap.dat")))<DAT_TOL); // geometry unchanged
+
+    // the saved project holds both foils, the new one with the flap
+    QJsonObject saved = infoFoil(out, "NACA 2412 flap");
+    QVERIFY(saved["te_flap"].toObject()["enabled"].toBool());
+    QCOMPARE(saved["te_flap"].toObject()["hinge_x_frac_chord"].toDouble(), 0.75);
+    QVERIFY(!infoFoil(out, "NACA 2412")["te_flap"].toObject()["enabled"].toBool());
+
+    // chained from the .dat: the hinge is a property of the project foil, the .dat has no flap data
+    r = runCli({"foil", "flap", src, "--te", "--hinge-x", "0.75", "-o", path("flap2.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(foilOf(r)["te_flap"].toObject()["enabled"].toBool());
+
+    // a deflection that the GUI would not keep is refused, not dropped
+    r = runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--te", "--hinge-x", "0.75", "--angle-deg", "5", "-o", path("f3.dat")});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY(r.json["error"].toString().contains("--permanent"));
+    QCOMPARE(runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--te", "--hinge-x", "1.5", "-o", path("f3.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--te", "--le", "--hinge-x", "0.5", "-o", path("f3.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--hinge-x", "0.5", "-o", path("f3.dat")}).code, cli::EXIT_USAGE);
+    // LE hinge must be upstream of the TE hinge (foilflapdlg.cpp:185)
+    r = runCli({"foil", "flap", out, "--foil", "NACA 2412 flap", "--le", "--hinge-x", "0.8", "-o", path("f3.dat")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+}
+
+
+void TestCli::foilFlapPositiveAngleIsDownAndMatchesTheGuiSequence()
+{
+    // FoilFlapDlg: angle "+ is down" (foilflapdlg.cpp:92); the TE moves down for a positive angle.
+    // The GUI keeps a TE deflection only through "Make deflection permanent": onApply, onOK, then XDirect::onSetFlap.
+    constexpr double ANGLE_DEG = 10.0;
+    constexpr double HINGE_X = 0.75;
+    QString dat = path("deflected.dat");
+    CliRun r = runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--te", "--hinge-x", "0.75", "--hinge-y", "0.5",
+                       "--angle-deg", "10", "--permanent", "-o", dat});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["deflection_baked_into_geometry"].toBool());
+    QVERIFY(!foilOf(r)["te_flap"].toObject()["enabled"].toBool()); // makeModPermanent removes the flap
+
+    QString src = path("src.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", src}).json["ok"].toBool());
+    Coords before = readDat(src), after = readDat(dat);
+    QCOMPARE(after.size(), before.size());
+    // the last node is the TE (x=1): a rigid rotation about the hinge moves it by -(1-hingeX)*sin(angle) in y
+    double dy = after.back().second - before.back().second;
+    double expected = -(1.0-HINGE_X)*std::sin(ANGLE_DEG*M_PI/180.0);
+    QVERIFY2(dy<0.0, "a positive flap angle must move the trailing edge down");
+    QVERIFY2(std::fabs(dy-expected)<2.e-3, qPrintable(QString("dy=%1 expected %2").arg(dy).arg(expected)));
+    // the nodes ahead of the hinge do not move
+    QVERIFY(std::fabs(after.at(after.size()/2).second-before.at(before.size()/2).second)<DAT_TOL);
+
+    // the same call sequence as the dialog and XDirect::onSetFlap
+    Foil ref;
+    QVERIFY(loadInMemory(m_project));
+    ref.copy(Objects2d::foil("NACA 2412"));
+    globals::deleteObjects();
+    ref.setTEFlapData(true, HINGE_X, 0.5, ANGLE_DEG);
+    ref.setLEFlapData(false, ref.LEXHinge(), ref.LEYHinge(), 0.0);
+    ref.initGeometry();
+    ref.makeModPermanent();
+    ref.initGeometry();
+    ref.applyBase();
+    QVERIFY(maxDiff(after, coordsOf(ref))<DAT_TOL);
+}
+
+
+void TestCli::foilFlapOffAndLE()
+{
+    QString out = path("le.fl5");
+    CliRun r = runCli({"foil", "flap", m_project, "--foil", "NACA 2412", "--le", "--hinge-x", "0.2", "--hinge-y", "0.5", "--name", "LE flap", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(infoFoil(out, "LE flap")["le_flap"].toObject()["enabled"].toBool());
+
+    // --off removes the flap
+    r = runCli({"foil", "flap", out, "--foil", "LE flap", "--le", "--off", "--name", "No flap", "--save", path("off.fl5")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!infoFoil(path("off.fl5"), "No flap")["le_flap"].toObject()["enabled"].toBool());
+    QVERIFY(infoFoil(path("off.fl5"), "LE flap")["le_flap"].toObject()["enabled"].toBool()); // the source foil is kept
+}
+
+
+void TestCli::foilNormalizeScaledFoil()
+{
+    // a foil of chord 2, shifted by (3, 1)
+    QString src = path("get.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", src}).json["ok"].toBool());
+    Coords c = readDat(src);
+    QString text = "Big foil\n";
+    for(auto const &p : c) text += QString::asprintf(" %.7f %.7f\n", 2.0*p.first+3.0, 2.0*p.second+1.0);
+    QString big = path("big.dat");
+    writeText(big, text);
+
+    CliRun r = runCli({"foil", "normalize", big, "-o", path("norm.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    Coords n = readDat(path("norm.dat"));
+    double xmin = 1e9, xmax = -1e9;
+    for(auto const &p : n) {xmin = std::min(xmin, p.first); xmax = std::max(xmax, p.first);}
+    QVERIFY(std::fabs(xmin)<1.e-6 && std::fabs(xmax-1.0)<1.e-6);
+    QVERIFY(std::fabs(foilOf(r)["max_thickness_frac_chord"].toDouble()-0.12)<PROP_TOL);
+    // foil::normalize translates y so that the first node (upper TE) is at y=0, and the camber (absolute mid-line height)
+    // then drops by half the TE gap: 0.02 - gap/2 (library behaviour, identical in the GUI)
+    double halfGap = foilOf(r)["te_gap_frac_chord"].toDouble()/2.0;
+    QVERIFY(halfGap>1.e-3);
+    QVERIFY(std::fabs(foilOf(r)["max_camber_frac_chord"].toDouble()-(0.02-halfGap))<PROP_TOL);
+}
+
+
+void TestCli::foilTEGapAndLE()
+{
+    CliRun r = runCli({"foil", "tegap", m_project, "--foil", "NACA 2412", "--gap", "0.01", "-o", path("g.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(std::fabs(foilOf(r)["te_gap_frac_chord"].toDouble()-0.01)<1.e-5);
+    QCOMPARE(foilOf(r)["name"].toString(), QString("NACA 2412_TEgap 1.00%"));   // foiltegapdlg.cpp:166
+    QCOMPARE(runCli({"foil", "tegap", m_project, "--foil", "NACA 2412", "--gap", "0.01", "--blend", "1", "-o", path("g2.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "tegap", m_project, "--foil", "NACA 2412", "--gap", "-0.01", "-o", path("g2.dat")}).code, cli::EXIT_USAGE);
+
+    // LE radius factor 1: unchanged; 2: a blunter nose, thicker near the LE
+    r = runCli({"foil", "le", m_project, "--foil", "NACA 2412", "--radius-factor", "1", "-o", path("l1.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    double t1 = foilOf(r)["max_thickness_frac_chord"].toDouble();
+    QVERIFY(std::fabs(t1-0.12)<PROP_TOL);
+    r = runCli({"foil", "le", m_project, "--foil", "NACA 2412", "--radius-factor", "2", "-o", path("l2.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(foilOf(r)["max_thickness_frac_chord"].toDouble() > t1+1.e-3);
+    QCOMPARE(runCli({"foil", "le", m_project, "--foil", "NACA 2412", "--radius-factor", "-1", "-o", path("l3.dat")}).code, cli::EXIT_USAGE);
+}
+
+
+void TestCli::foilInterpolate()
+{
+    // NACA 2412 (12 %, camber 2 %) and NACA 0009 (9 %, no camber)
+    QString out = path("ip.fl5");
+    CliRun r = runCli({"foil", "interpolate", m_project, "--foil-a", "NACA 2412", "--foil-b", "NACA 0009", "--frac", "0.5", "--name", "Half", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject f = foilOf(r);
+    QVERIFY(std::fabs(f["max_thickness_frac_chord"].toDouble()-0.105)<1.e-3);
+    QVERIFY(std::fabs(f["max_camber_frac_chord"].toDouble()-0.01)<1.e-3);
+
+    r = runCli({"foil", "interpolate", m_project, "--foil-a", "NACA 2412", "--foil-b", "NACA 0009", "--frac", "0", "-o", path("i0.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(std::fabs(foilOf(r)["max_thickness_frac_chord"].toDouble()-0.12)<PROP_TOL);
+    QCOMPARE(foilOf(r)["name"].toString(), QString("Interpolated foil")); // interpolatefoilsdlg.cpp:179
+
+    QCOMPARE(runCli({"foil", "interpolate", m_project, "--foil-a", "NACA 2412", "--foil-b", "NACA 0009", "--frac", "1.5", "-o", path("i1.dat")}).code, cli::EXIT_USAGE);
+
+    // foils of different node counts: the camber lines are resampled to the same size, so this works (and is not refused)
+    QString coarse = path("coarse.dat");
+    QVERIFY(runCli({"foil", "naca", "0012", "--panels", "40", "-o", coarse}).json["ok"].toBool());
+    QString fine = path("fine.dat");
+    QVERIFY(runCli({"foil", "naca", "2412", "--panels", "100", "-o", fine}).json["ok"].toBool());
+    r = runCli({"foil", "interpolate", coarse, fine, "--frac", "0.5", "-o", path("i2.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(std::fabs(foilOf(r)["max_camber_frac_chord"].toDouble()-0.01)<1.e-3);
+}
+
+
+void TestCli::foilReplaceReportsPlanes()
+{
+    QByteArray projectBytes = fileBytes(m_project);
+    QString out = path("replaced.fl5");
+
+    // "NACA 2412" is the foil of the main wing of "Test plane"
+    CliRun r = runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "0.10", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--replace"));
+    QVERIFY(!QFileInfo::exists(out));
+
+    r = runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "0.10", "--save", out, "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["replaced"].toBool());
+    QCOMPARE(r.json["planes_using_foil"].toArray().size(), 1);
+    QCOMPARE(r.json["planes_using_foil"].toArray().first().toString(), QString("Test plane"));
+    QCOMPARE(r.json["foil_polars_deleted"].toInt(), 0);
+    // as in the GUI, plane results are not deleted: reported as kept, with a warning that they are outdated
+    QCOMPARE(r.json["plane_polars_kept"].toInt(), 1);
+    QCOMPARE(r.json["plane_operating_points_kept"].toInt(), N_OPPS);
+    QVERIFY(!r.json["warnings"].toArray().isEmpty());
+    QCOMPARE(fileBytes(m_project), projectBytes);
+
+    CliRun info = runCli({"info", out});
+    QCOMPARE(info.json["foils"].toArray().size(), 2);
+    QVERIFY(std::fabs(infoFoil(out, "NACA 2412")["max_thickness_frac_chord"].toDouble()-0.10)<PROP_TOL);
+    QCOMPARE(info.json["plane_polars"].toArray().first().toObject()["operating_points"].toInt(), N_OPPS);
+
+    // a foil that no plane uses: no plane in the report
+    r = runCli({"foil", "naca", "4412", "--project", m_project, "--name", "Unused", "--save", path("u.fl5")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    r = runCli({"foil", "set", path("u.fl5"), "--foil", "Unused", "--thickness", "0.10", "--save", path("u2.fl5"), "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["planes_using_foil"].toArray().isEmpty());
+}
+
+
+void TestCli::foilRefusals()
+{
+    QByteArray projectBytes = fileBytes(m_project);
+    QString dat = path("in.dat");
+    QVERIFY(runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", dat}).json["ok"].toBool());
+    QByteArray datBytes = fileBytes(dat);
+
+    // missing foil, missing project, missing .dat
+    CliRun r = runCli({"foil", "get", m_project, "--foil", "Nope", "-o", path("o.dat")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("NACA 2412")); // lists the available foils
+    QCOMPARE(runCli({"foil", "set", path("nope.fl5"), "--foil", "x", "--thickness", "0.1", "-o", path("o.dat")}).code, cli::EXIT_FAILED);
+    QCOMPARE(runCli({"foil", "set", path("nope.dat"), "--thickness", "0.1", "-o", path("o.dat")}).code, cli::EXIT_FAILED);
+    QVERIFY(!QFileInfo::exists(path("o.dat")));
+
+    // the inputs are never the output
+    r = runCli({"foil", "set", dat, "--thickness", "0.1", "-o", dat, "--force"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QCOMPARE(fileBytes(dat), datBytes);
+    r = runCli({"foil", "set", m_project, "--foil", "NACA 2412", "--thickness", "0.1", "--name", "x", "--save", m_project, "--force"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    r = runCli({"foil", "get", m_project, "--foil", "NACA 2412", "-o", m_project, "--force"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);   // not a .dat name
+    QCOMPARE(fileBytes(m_project), projectBytes);
+
+    // an existing output needs --force
+    r = runCli({"foil", "set", dat, "--thickness", "0.1", "-o", path("in2.dat")});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    r = runCli({"foil", "set", dat, "--thickness", "0.1", "-o", path("in2.dat")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
+    r = runCli({"foil", "set", dat, "--thickness", "0.1", "-o", path("in2.dat"), "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+
+    // usage: no target, a project without --foil, --foil with a .dat, unknown subcommand
+    QCOMPARE(runCli({"foil", "set", dat, "--thickness", "0.1"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "set", m_project, "--thickness", "0.1", "-o", path("o.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "set", dat, "--foil", "x", "--thickness", "0.1", "-o", path("o.dat")}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "bogus"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil"}).code, cli::EXIT_USAGE);
+    QVERIFY(!QFileInfo::exists(path("o.dat")));
+    QVERIFY(!QFileInfo::exists(path("in2.dat.tmp")));
 }
 
 

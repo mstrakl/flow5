@@ -37,6 +37,8 @@
 #include <QStringList>
 #include <QTextStream>
 
+class Foil;
+
 namespace cli
 {
     constexpr int EXIT_SUCCEEDED = 0;  /**< the command did what was asked */
@@ -103,8 +105,25 @@ namespace cli
     /** The flow5 version as "major.minor", from fl5core.h */
     QString versionString();
 
+    /** True if both paths designate the same existing file (symbolic and hard links included) */
+    bool sameFile(QString const &a, QString const &b);
+
+    /**
+     * Saves the project of the object stores to a temporary file first, then moves it to the requested name,
+     * so that a failure never leaves a truncated project under that name. An existing file is overwritten.
+     * @return an error message, or an empty string on success
+     */
+    QString saveProjectAtomic(QString const &path);
+
+    /** The properties of a foil as JSON, with the keys of "info": nodes, thickness, camber, TE gap, flaps (fractions of the chord) */
+    QJsonObject foilJson(Context &ctx, Foil const *pFoil);
+
     // the commands
     Result cmdInfo(QStringList const &args, Context &ctx);
     Result cmdPlaneGet(QStringList const &args, Context &ctx);
     Result cmdPlanePut(QStringList const &args, Context &ctx);
+    Result cmdFoil(QString const &sub, QStringList const &args, Context &ctx);
+
+    /** The sub-commands of "foil", for the dispatcher and the help */
+    QStringList foilSubcommands();
 }
