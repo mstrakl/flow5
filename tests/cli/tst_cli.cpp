@@ -59,12 +59,6 @@ namespace
     constexpr double TEST_MASS_KG = 0.55+0.05+0.035 + 0.30+0.20+0.50;  /**< wing structural masses + point masses, see tests/common/fixture.cpp */
     constexpr double MASS_TOLERANCE_KG = 1.e-9;     /**< masses are stored as doubles */
 
-    /**
-     * Precision of the plane XML format: lengths, angles and masses are written with 3 decimals ("%7.3f"
-     * in the units of the file, here m, deg and kg), or 5 significant digits for point mass coordinates, so
-     * a value read back can differ by up to 0.5e-3. This is a property of the XML writer, not of the CLI.
-     */
-    constexpr double XML_PRECISION = 5.1e-4;
 
     struct CliRun
     {
@@ -165,6 +159,12 @@ void TestCli::xmlRoundTripKeepsThePlane()
 {
     // the fixture plane as in the editor: made, with derived data (inertia) computed
     PlaneXfl *pPlane = fixture::makePlane("Round trip plane");
+    // values with more digits than a fixed format keeps: the XML writer rounded these to 3 decimals before
+    WingSection &sec = pPlane->wing(0)->section(1);
+    sec.setChord(0.2085294080285877);  // m
+    sec.setXOffset(0.05882352941176471); // m
+    sec.setTwist(0.7941176470588235);  // deg
+    pPlane->makePlane(false, false, true);
 
     QString xmlPath = path("roundtrip.xml");
     {
@@ -184,16 +184,12 @@ void TestCli::xmlRoundTripKeepsThePlane()
     // 1. exact comparison of the serialized planes (the format of the .fl5 file)
     bool bSameBytes = planeBytes(pPlane)==planeBytes(pNew);
 
-    // 2. if the bytes differ, find out which fields: every field is compared, exactly and within the XML precision
+    // 2. every field compared exactly, to name the fields if the bytes differ
     QStringList exact = planediff::differences(*pPlane, *pNew, 0.0);
-    QStringList beyondXml = planediff::differences(*pPlane, *pNew, XML_PRECISION);
-    if(!bSameBytes)
-        qInfo("serialized planes differ in %lld field(s) when compared exactly; %lld beyond the XML precision (%g)",
-              static_cast<long long>(exact.size()), static_cast<long long>(beyondXml.size()), XML_PRECISION);
-    for(QString const &line : exact) qInfo("   exact difference: %s", qPrintable(line));
 
-    // nothing may be lost beyond the 3-decimal precision of the XML writer; nothing is excluded from the comparison
-    QVERIFY2(beyondXml.isEmpty(), qPrintable(beyondXml.join("\n")));
+    // the XML is written with full precision: the reimported plane is the same plane, field by field and byte for byte
+    QVERIFY2(exact.isEmpty(), qPrintable(exact.join("\n")));
+    QVERIFY2(bSameBytes, "the serialized planes differ");
 }
 
 
@@ -381,7 +377,7 @@ void TestCli::putReplaceKeepsPolarsEmptied()
 
     // the plane inertia is computed on import, not left at zero or at the value of an unmade plane
     QJsonObject plane = info.json["planes"].toArray().first().toObject();
-    QVERIFY(std::fabs(plane["mass_kg"].toDouble()-TEST_MASS_KG)<XML_PRECISION);
+    QVERIFY(std::fabs(plane["mass_kg"].toDouble()-TEST_MASS_KG)<MASS_TOLERANCE_KG);
 
     // --force allows overwriting the output
     r = runCli({"plane", "put", m_project, m_xml, "--save", out, "--replace"});

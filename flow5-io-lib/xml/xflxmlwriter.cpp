@@ -48,6 +48,20 @@
 #include <utils.h>
 #include <vector3d.h>
 #include <wingxfl.h>
+
+
+namespace
+{
+    /**
+     * Shortest decimal text that reads back as exactly the same double.
+     * Fixed formats such as %7.3f rounded the geometry (e.g. a chord of 0.208529 m was written 0.209 m),
+     * so that a plane exported to XML and imported back was not the same plane.
+     */
+    QString fullPrecision(double value)
+    {
+        return QString::number(value, 'g', QLocale::FloatingPointShortest);
+    }
+}
 #include <xml_globals.h>
 
 
@@ -132,11 +146,11 @@ void XflXmlWriter::writeUnits()
                                   "Labels changed in v7.50 for consistency, legacy ones have been kept active");
         writeComment(strange);
 
-        writeTextElement("meter_to_length_unit", QString::asprintf("%g", 1./Units::mtoUnit()));
-        writeTextElement("m2_to_area_unit",      QString::asprintf("%g", 1./Units::m2toUnit()));
-        writeTextElement("kg_to_mass_unit",      QString::asprintf("%g", 1./Units::kgtoUnit()));
-        writeTextElement("ms_to_speed_unit",     QString::asprintf("%g", 1./Units::mstoUnit()));
-        writeTextElement("kgm2_to_inertia_unit", QString::asprintf("%g", 1./Units::kgm2toUnit()));
+        writeTextElement("meter_to_length_unit", fullPrecision(1./Units::mtoUnit()));
+        writeTextElement("m2_to_area_unit",      fullPrecision(1./Units::m2toUnit()));
+        writeTextElement("kg_to_mass_unit",      fullPrecision(1./Units::kgtoUnit()));
+        writeTextElement("ms_to_speed_unit",     fullPrecision(1./Units::mstoUnit()));
+        writeTextElement("kgm2_to_inertia_unit", fullPrecision(1./Units::kgm2toUnit()));
     }
     writeEndElement();
 }
@@ -147,10 +161,10 @@ void XflXmlWriter::writePointMass(const PointMass &pm)
     writeStartElement("Point_Mass");
     {
         writeTextElement("Tag", QString::fromStdString(pm.tag()));
-        writeTextElement("Mass", QString("%1").arg(pm.mass()*Units::kgtoUnit(),7,'f',3));
-        writeTextElement("coordinates",QString("%1, %2, %3").arg(pm.position().x*Units::mtoUnit(), 11,'g',5)
-                                                            .arg(pm.position().y*Units::mtoUnit(), 11,'g',5)
-                                                            .arg(pm.position().z*Units::mtoUnit(), 11,'g',5));
+        writeTextElement("Mass", QString("%1").arg(fullPrecision(pm.mass()*Units::kgtoUnit())));
+        writeTextElement("coordinates",QString("%1, %2, %3").arg(fullPrecision(pm.position().x*Units::mtoUnit()))
+                                                            .arg(fullPrecision(pm.position().y*Units::mtoUnit()))
+                                                            .arg(fullPrecision(pm.position().z*Units::mtoUnit())));
     }
     writeEndElement();
 }
@@ -190,9 +204,9 @@ void XflXmlWriter::writeXflFuse(const FuseXfl &xflfuse, const Vector3d &position
             writeTextElement("Description", QString::fromStdString(xflfuse.description()));
         }
 
-        writeTextElement("Position",QString("%1, %2, %3").arg(position.x*Units::mtoUnit(), 11,'g',5)
-                                                         .arg(position.y*Units::mtoUnit(), 11,'g',5)
-                                                         .arg(position.z*Units::mtoUnit(), 11,'g',5));
+        writeTextElement("Position",QString("%1, %2, %3").arg(fullPrecision(position.x*Units::mtoUnit()))
+                                                         .arg(fullPrecision(position.y*Units::mtoUnit()))
+                                                         .arg(fullPrecision(position.z*Units::mtoUnit())));
 
         writeTextElement("Type", xflfuse.isFlatFaceType()? "FLATPANELS" : "NURBS");
 
@@ -215,7 +229,7 @@ void XflXmlWriter::writeXflFuse(const FuseXfl &xflfuse, const Vector3d &position
 
         writeStartElement("Inertia");
         {
-            writeTextElement("Volume_Mass", QString("%1").arg(xflfuse.structuralMass(),7,'f',3));
+            writeTextElement("Volume_Mass", QString("%1").arg(fullPrecision(xflfuse.structuralMass())));
             for(int ipm=0; ipm<xflfuse.pointMassCount(); ipm++)
             {
                 writePointMass(xflfuse.inertia().pointMassAt(ipm));
@@ -240,10 +254,10 @@ void XflXmlWriter::writeNURBS(NURBSSurface const &nurbs, std::vector<int> const 
             writeTextElement("v_degree",           QString ("%1").arg(nurbs.vDegree()));
             writeTextElement("uAxis",              QString ("%1").arg(nurbs.uAxis()));
             writeTextElement("vAxis",              QString ("%1").arg(nurbs.VAxis()));
-            writeTextElement("uEdgeWeight",        QString ("%1").arg(nurbs.uEdgeWeight()));
-            writeTextElement("vEdgeWeight",        QString ("%1").arg(nurbs.vEdgeWeight()));
-            writeTextElement("Bunch_amplitude",    QString ("%1").arg(nurbs.bunchAmplitude()));
-            writeTextElement("Bunch_distribution", QString ("%1").arg(nurbs.bunchDist()));
+            writeTextElement("uEdgeWeight",        fullPrecision(nurbs.uEdgeWeight()));
+            writeTextElement("vEdgeWeight",        fullPrecision(nurbs.vEdgeWeight()));
+            writeTextElement("Bunch_amplitude",    fullPrecision(nurbs.bunchAmplitude()));
+            writeTextElement("Bunch_distribution", fullPrecision(nurbs.bunchDist()));
         }
 
         for(int iFrame=0; iFrame<nurbs.frameCount(); iFrame++)
@@ -251,22 +265,22 @@ void XflXmlWriter::writeNURBS(NURBSSurface const &nurbs, std::vector<int> const 
             Frame const &frame = nurbs.frameAt(iFrame);
             writeStartElement("frame");
             {
-                writeTextElement("Angle", QString::asprintf("%g", frame.angle()));
+                writeTextElement("Angle", fullPrecision(frame.angle()));
                 if(iFrame<int(xPanels.size()))
                     writeTextElement("x_panels", QString::asprintf("%d",xPanels.at(iFrame)));
                 else
                     writeTextElement("x_panels", "1");
 
-                writeTextElement("Position", QString("%1, %2, %3").arg(frame.position().x*lengthUnit, 11,'g',5)
-                                                                 .arg(frame.position().y*lengthUnit, 11,'g',5)
-                                                                 .arg(frame.position().z*lengthUnit, 11,'g',5));
+                writeTextElement("Position", QString("%1, %2, %3").arg(fullPrecision(frame.position().x*lengthUnit))
+                                                                 .arg(fullPrecision(frame.position().y*lengthUnit))
+                                                                 .arg(fullPrecision(frame.position().z*lengthUnit)));
 
                 for(int iPt=0; iPt<frame.nCtrlPoints(); iPt++)
                 {
                     Vector3d Pt(frame.pointAt(iPt));
-                    writeTextElement("point",QString("%1, %2, %3").arg(Pt.x*lengthUnit, 11,'g',5)
-                                                                  .arg(Pt.y*lengthUnit, 11,'g',5)
-                                                                  .arg(Pt.z*lengthUnit, 11,'g',5));
+                    writeTextElement("point",QString("%1, %2, %3").arg(fullPrecision(Pt.x*lengthUnit))
+                                                                  .arg(fullPrecision(Pt.y*lengthUnit))
+                                                                  .arg(fullPrecision(Pt.z*lengthUnit)));
                 }
             }
             writeEndElement();
@@ -286,7 +300,7 @@ void XflXmlWriter::writeExtraDrag(std::vector<ExtraDrag> const &XDrag)
             if(fabs(XDrag.at(iex).area())>PRECISION && fabs(XDrag.at(iex).coef())>PRECISION)
             {
                 QString strong;
-                strong = QString::asprintf(", %g, %g", XDrag.at(iex).area(), XDrag.at(iex).coef());
+                strong = ", " + fullPrecision(XDrag.at(iex).area()) + ", " + fullPrecision(XDrag.at(iex).coef());
                 strong  = QString::fromStdString(XDrag.at(iex).tag()) + strong;
                 writeTextElement("Drag", strong);
             }
@@ -301,13 +315,13 @@ void XflXmlWriter::writeInertia(Inertia const &inertia)
     QString strange;
     writeStartElement("Inertia");
     {
-        writeTextElement("Mass", QString("%1").arg(inertia.structuralMass()*Units::kgtoUnit(),11,'f',5));
-        strange = QString::asprintf("%.5g, %.5g, %.5g", inertia.CoG_s().x*Units::mtoUnit(), inertia.CoG_s().y*Units::mtoUnit(), inertia.CoG_s().z*Units::mtoUnit());
+        writeTextElement("Mass", QString("%1").arg(fullPrecision(inertia.structuralMass()*Units::kgtoUnit())));
+        strange = fullPrecision(inertia.CoG_s().x*Units::mtoUnit()) + ", " + fullPrecision(inertia.CoG_s().y*Units::mtoUnit()) + ", " + fullPrecision(inertia.CoG_s().z*Units::mtoUnit());
         writeTextElement("CoG", strange);
-        writeTextElement("CoG_Ixx", QString("%1").arg(inertia.Ixx_s()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Iyy", QString("%1").arg(inertia.Iyy_s()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Izz", QString("%1").arg(inertia.Izz_s()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Ixz", QString("%1").arg(inertia.Ixz_s()*Units::kgm2toUnit(), 11, 'g', 5));
+        writeTextElement("CoG_Ixx", QString("%1").arg(fullPrecision(inertia.Ixx_s()*Units::kgm2toUnit())));
+        writeTextElement("CoG_Iyy", QString("%1").arg(fullPrecision(inertia.Iyy_s()*Units::kgm2toUnit())));
+        writeTextElement("CoG_Izz", QString("%1").arg(fullPrecision(inertia.Izz_s()*Units::kgm2toUnit())));
+        writeTextElement("CoG_Ixz", QString("%1").arg(fullPrecision(inertia.Ixz_s()*Units::kgm2toUnit())));
 
         for(int ipm=0; ipm<inertia.pointMassCount(); ipm++)
         {
@@ -323,8 +337,8 @@ void XflXmlWriter::writeFluidProperties(double viscosity, double density)
 {
     writeStartElement("Fluid");
     {
-        writeTextElement("Viscosity", QString("%1").arg(viscosity,11,'g',5));
-        writeTextElement("Density",   QString("%1").arg(density,11,'g',5));
+        writeTextElement("Viscosity", QString("%1").arg(fullPrecision(viscosity)));
+        writeTextElement("Density",   QString("%1").arg(fullPrecision(density)));
     }
     writeEndElement();
 }
@@ -345,16 +359,16 @@ void XflXmlWriter::writeWakeData(Polar3d const &polar3d)
                          "                LengthFactor is the total wake length in M.A.C. units");
             writeComment("Recommended values: NX=5, ProgressionFactor=1.1, LengthFactor=30");
             writeTextElement("NX", QString("%1").arg(polar3d.NXWakePanel4()));
-            writeTextElement("ProgressionFactor", QString("%1").arg(polar3d.wakePanelFactor(),       7, 'f', 3));
-            writeTextElement("LengthFactor",      QString("%1").arg(polar3d.totalWakeLengthFactor(), 7, 'f', 3));
+            writeTextElement("ProgressionFactor", QString("%1").arg(fullPrecision(polar3d.wakePanelFactor())));
+            writeTextElement("LengthFactor",      QString("%1").arg(fullPrecision(polar3d.totalWakeLengthFactor())));
         }
         else
         {
-            writeTextElement("VPW_BufferWakeLength",  QString::asprintf("%g", polar3d.bufferWakeFactor()));
-            writeTextElement("VPW_FirstStep",         QString::asprintf("%g", polar3d.vortonL0()));
-//            writeTextElement("VPW_GeomFactor",        QString::asprintf("%g", polar3d.vortonXFactor()));
-            writeTextElement("VPW_MaxLength",         QString::asprintf("%g", polar3d.VPWMaxLength()));
-            writeTextElement("Vorton_Core_Size",      QString::asprintf("%g", polar3d.vortonCoreSize()));
+            writeTextElement("VPW_BufferWakeLength",  fullPrecision(polar3d.bufferWakeFactor()));
+            writeTextElement("VPW_FirstStep",         fullPrecision(polar3d.vortonL0()));
+//            writeTextElement("VPW_GeomFactor",        fullPrecision(polar3d.vortonXFactor()));
+            writeTextElement("VPW_MaxLength",         fullPrecision(polar3d.VPWMaxLength()));
+            writeTextElement("Vorton_Core_Size",      fullPrecision(polar3d.vortonCoreSize()));
             writeTextElement("VPW_Iterations",        QString::asprintf("%d", polar3d.VPWIterations()));
         }
     }
@@ -371,13 +385,13 @@ void XflXmlWriter::writeWing(WingXfl const &wing, Vector3d WingLE, double Rx, do
         writeTextElement("Type", xml::wingType(wing.wingType()));
         writeColor(wing.color());
         writeTextElement("Description", QString::fromStdString(wing.description()));
-        writeTextElement("Position",QString("%1, %2, %3").arg(WingLE.x*Units::mtoUnit(), 11,'g',5)
-                                                         .arg(WingLE.y*Units::mtoUnit(), 11,'g',5)
-                                                         .arg(WingLE.z*Units::mtoUnit(), 11,'g',5));
+        writeTextElement("Position",QString("%1, %2, %3").arg(fullPrecision(WingLE.x*Units::mtoUnit()))
+                                                         .arg(fullPrecision(WingLE.y*Units::mtoUnit()))
+                                                         .arg(fullPrecision(WingLE.z*Units::mtoUnit())));
         writeComment("The field Tip_strips specifies the number of horizontal panel strips at the tips.");
         writeTextElement("Tip_Strips",        QString::asprintf("%d", wing.nTipStrips()));
-        writeTextElement("Rx_angle",          QString("%1").arg(Rx,7,'f',3));
-        writeTextElement("Ry_angle",          QString("%1").arg(Ry,7,'f',3));
+        writeTextElement("Rx_angle",          QString("%1").arg(fullPrecision(Rx)));
+        writeTextElement("Ry_angle",          QString("%1").arg(fullPrecision(Ry)));
         writeTextElement("symmetric",         xml::boolToString(wing.isSymmetric()));
         writeTextElement("Two_Sided",         xml::boolToString(wing.isTwoSided()));
         writeTextElement("Closed_Inner_Side", xml::boolToString(wing.isClosedInnerSide()));
@@ -393,11 +407,11 @@ void XflXmlWriter::writeWing(WingXfl const &wing, Vector3d WingLE, double Rx, do
                 WingSection const &ws = wing.section(ips);
                 writeStartElement("Section");
                 {
-                    writeTextElement("y_position",           QString("%1").arg(ws.m_YPosition*Units::mtoUnit(), 7, 'f', 3));
-                    writeTextElement("Chord",                QString("%1").arg(ws.m_Chord*Units::mtoUnit(), 7, 'f', 3));
-                    writeTextElement("xOffset",              QString("%1").arg(ws.m_Offset*Units::mtoUnit(), 7, 'f', 3));
-                    writeTextElement("Dihedral",             QString("%1").arg(ws.m_Dihedral, 7, 'f', 3));
-                    writeTextElement("Twist",                QString("%1").arg(ws.m_Twist, 7, 'f', 3));
+                    writeTextElement("y_position",           QString("%1").arg(fullPrecision(ws.m_YPosition*Units::mtoUnit())));
+                    writeTextElement("Chord",                QString("%1").arg(fullPrecision(ws.m_Chord*Units::mtoUnit())));
+                    writeTextElement("xOffset",              QString("%1").arg(fullPrecision(ws.m_Offset*Units::mtoUnit())));
+                    writeTextElement("Dihedral",             QString("%1").arg(fullPrecision(ws.m_Dihedral)));
+                    writeTextElement("Twist",                QString("%1").arg(fullPrecision(ws.m_Twist)));
                     writeTextElement("x_number_of_panels",   QString("%1").arg(ws.m_NXPanels));
                     writeTextElement("x_panel_distribution", QString::fromStdString(xfl::distributionType(ws.m_XPanelDist)));
                     writeTextElement("y_number_of_panels",   QString("%1").arg(ws.m_NYPanels));
