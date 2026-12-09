@@ -46,6 +46,7 @@ namespace
     constexpr double TU_MIN_PCT = 0.001;     /**< lower bound of the Tu field, percent; the value must be > 0 */
     constexpr double TU_MAX_PCT = 10.0;      /**< upper bound of the Tu field, percent; the band is clamped well before */
     constexpr int    TU_DECIMALS = 3;
+    constexpr int    BODY_XTR_DECIMALS = 3;      /**< decimals of the forced body transition x/L field */
 }
 
 
@@ -178,7 +179,18 @@ void ViscExtDlg::setupLayout()
             m_pchBodyBL = new QCheckBox(tr("Integrate the boundary layer of the fuselages"));
             m_pchBodyBL->setToolTip(tr("<p>Computes the fuselage friction drag with an integral boundary layer method "
                                        "instead of the polar's fuselage drag method.</p>") + offNote);
+            m_pdsbBodyXtr = new QDoubleSpinBox;
+            m_pdsbBodyXtr->setDecimals(BODY_XTR_DECIMALS);
+            m_pdsbBodyXtr->setRange(0.0, 1.0);
+            m_pdsbBodyXtr->setSingleStep(0.05);
+            m_pdsbBodyXtr->setSpecialValueText(tr("Michel"));
+            m_pdsbBodyXtr->setToolTip(tr("<p>Transition location x/L of the fuselage boundary layer, from the nose, dimensionless. "
+                                         "Michel = natural transition from Michel's criterion; a value from 0.001 to 1 forces the transition there.</p>"));
+            connect(m_pchBodyBL, SIGNAL(clicked(bool)), this, SLOT(onEnableControls()));
             pLayout->addWidget(m_pchBodyBL);
+            QFormLayout *pForm = new QFormLayout;
+            pForm->addRow(tr("Transition x/L:"), m_pdsbBodyXtr);
+            pLayout->addLayout(pForm);
             pBodyBox->setLayout(pLayout);
         }
 
@@ -222,6 +234,7 @@ ViscExtOptions ViscExtDlg::options() const
     opts.m_bBodyBL           = m_pchBodyBL->isChecked();
     opts.m_NcritBand         = m_pchNcritBand->isChecked() ? ViscExtOptions::NcritBandDLR : ViscExtOptions::NcritBandOff;
     opts.m_Tu_pct            = m_pdsbTu->value();
+    opts.m_BodyBLXtr         = m_pdsbBodyXtr->value();
     return opts;
 }
 
@@ -239,6 +252,7 @@ void ViscExtDlg::setOptions(ViscExtOptions const &opts)
     m_pchNcritBand->setChecked(opts.m_NcritBand!=ViscExtOptions::NcritBandOff);
     m_pdsbTu->setValue(opts.m_Tu_pct);  // updates the preset and the band through onTuValue()
     onTuValue();
+    m_pdsbBodyXtr->setValue(opts.m_BodyBLXtr);
     onEnableControls();
 }
 
@@ -249,6 +263,7 @@ void ViscExtDlg::onEnableControls()
     m_pdsbLESPCrit->setEnabled(m_pchStallDiag->isChecked());
     m_pcbTuPreset->setEnabled(m_pchNcritBand->isChecked());
     m_pdsbTu->setEnabled(m_pchNcritBand->isChecked());
+    m_pdsbBodyXtr->setEnabled(m_pchBodyBL->isChecked());
 }
 
 

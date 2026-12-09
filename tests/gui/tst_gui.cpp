@@ -469,6 +469,7 @@ void TestGui::viscExtDlgRoundTripsOptions()
     opts.m_bBodyBL           = true;
     opts.m_NcritBand         = ViscExtOptions::NcritBandDLR;
     opts.m_Tu_pct            = 0.5;   // the "thermal" preset
+    opts.m_BodyBLXtr         = 0.35;
 
     // static -> widgets -> static
     ViscExtDlg::applyOptions(opts);
@@ -483,6 +484,7 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QCOMPARE(nChecked, 7);
         QList<double> spinValues;
         for(QDoubleSpinBox const *pdsb : dlg.findChildren<QDoubleSpinBox*>()) spinValues.append(pdsb->value());
+        QCOMPARE(spinValues.count(0.35), 2);   // LESP_crit and the body BL forced transition x/L
         QVERIFY(spinValues.contains(0.35));   // LESP_crit
         QVERIFY(spinValues.contains(0.5));    // Tu, percent
         // the band of Tu = 0.5 %: 2.13 + 6.18*0.30103 = 3.99, 5 + 6.18*0.30103 = 6.86; Mack: -8.43 - 2.4 ln(0.005) = 4.29

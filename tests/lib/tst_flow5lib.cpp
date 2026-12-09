@@ -38,8 +38,12 @@
 #include <QTemporaryDir>
 
 #include <api/api.h>
+#include <api/bodybl.h>
+#include <api/constants.h>
 #include <api/flow5-io.h>
 #include <api/foil.h>
+#include <api/fuse.h>
+#include <api/fusexfl.h>
 #include <api/llttask.h>
 #include <api/ncritband.h>
 #include <api/objects2d.h>
@@ -525,6 +529,14 @@ class TestFlow5Lib : public QObject
         void stripBLFindBubble();
         void stripBLBlend();
         void blCaptureOnTheFly();
+        void bodyBLSliceEllipsoid();
+        void bodyBLFlatPlateLaminar();
+        void bodyBLFlatPlateTurbulent();
+        void bodyBLSpheroidDragIsPlausible();
+        void bodyBLRefusesBadInput();
+        void bodyBLOffByDefault();
+        void bodyBLInTask();
+        void bodyBLUeFallback();
 };
 
 
@@ -1256,6 +1268,8 @@ void TestFlow5Lib::viscExtRefusals_data()
     QTest::newRow("bad bool")        << "sweep=yes"       << "\"yes\" for key \"sweep\"";
     QTest::newRow("no value")        << "diag"            << "\"diag\" is not of the form key=value";
     QTest::newRow("empty item")      << "sweep=1,,diag=1" << "empty item";
+    QTest::newRow("bodybl_xtr high") << "bodybl_xtr=1.5"  << "key \"bodybl_xtr\"";
+    QTest::newRow("bodybl_xtr neg")  << "bodybl_xtr=-0.1" << "key \"bodybl_xtr\"";
     QTest::newRow("lesp zero")       << "lesp_crit=0"     << "key \"lesp_crit\"";
     QTest::newRow("lesp negative")   << "lesp_crit=-0.1"  << "key \"lesp_crit\"";
     QTest::newRow("lesp nan")        << "lesp_crit=nan"   << "key \"lesp_crit\"";
@@ -1862,6 +1876,253 @@ void TestFlow5Lib::ncritBandClampingAndPolarCopy()
     QCOMPARE(pPolar->NCrit(), 9.0);
     QCOMPARE(pPolar->name(), std::string("T1 polar"));
     globals::deleteObjects();
+
+
+namespace
+{
+    /** UV-sphere-like mesh of a prolate spheroid of semi-axes a (along x) and b, in m; nTheta rings along x, nPhi around */
+    std::vector<BodyTriangle> spheroidMesh(double a, double b, int nTheta, int nPhi)
+    {
+        std::vector<BodyTriangle> tris;
+        auto pt = [&](int i, int j, double &x, double &y, double &z)
+        {
+            double const th = PI*double(i)/double(nTheta), ph = 2.0*PI*double(j)/double(nPhi);
+            x = -a*std::cos(th);
+            y = b*std::sin(th)*std::cos(ph);
+            z = b*std::sin(th)*std::sin(ph);
+        };
+        for(int i=0; i<nTheta; i++)
+            for(int j=0; j<nPhi; j++)
+            {
+                double p[4][3];
+                pt(i, j, p[0][0], p[0][1], p[0][2]);
+                pt(i+1, j, p[1][0], p[1][1], p[1][2]);
+                pt(i+1, j+1, p[2][0], p[2][1], p[2][2]);
+                pt(i, j+1, p[3][0], p[3][1], p[3][2]);
+                int const idx[2][3] = {{0,1,2},{0,2,3}};
+                for(auto const &q : idx)
+                {
+                    BodyTriangle bt;
+                    for(int k=0; k<3; k++) {bt.x[k]=p[q[k]][0]; bt.y[k]=p[q[k]][1]; bt.z[k]=p[q[k]][2]; bt.cp[k]=0.0;}
+                    tris.push_back(bt);
+                }
+            }
+        return tris;
+    }
+
+    /** x, r, Ue/V of a constant-radius cylinder of length L (a flat plate for r >> delta), n stations from the leading edge */
+    void plateInput(double L, double R, int n, std::vector<double> &x, std::vector<double> &r, std::vector<double> &ue)
+    {
+        x.resize(n); r.assign(n, R); ue.assign(n, 1.0);
+        for(int i=0; i<n; i++) x[i] = L*double(i)/double(n-1);
+    }
+}
+
+
+void TestFlow5Lib::bodyBLSliceEllipsoid()
+{
+    double const a=1.5, b=0.25;    // m
+    BodySections secs;
+    QVERIFY(BodyBL::sliceBody(spheroidMesh(a, b, 60, 48), 40, false, secs));
+    QCOMPARE(secs.m_xMin_m, -a);
+    QCOMPARE(secs.m_xMax_m, a);
+    int const mid = int(secs.m_x_m.size())/2;
+    QVERIFY(std::fabs(secs.m_x_m[mid])<1.e-9);
+    // polygon with 48 sides inscribed in the circle: area and perimeter 0.7 % low at most
+    QVERIFY(std::fabs(secs.m_Area_m2[mid]/(PI*b*b)-1.0) < 0.01);
+    QVERIFY(std::fabs(secs.m_Perimeter_m[mid]/(2.0*PI*b)-1.0) < 0.01);
+    // radius b sqrt(1-(x/a)^2); the two slices next to the tips are excluded: the mesh is coarse there
+    for(size_t i=1; i+1<secs.m_x_m.size(); i++)
+    {
+        double const rr = b*std::sqrt(1.0-std::pow(secs.m_x_m[i]/a, 2));
+        QVERIFY2(std::fabs(secs.m_Perimeter_m[i]/(2.0*PI*rr)-1.0) < 0.02, qPrintable(QString("slice %1").arg(i)));
+    }
+    QVERIFY(!BodyBL::sliceBody({}, 10, false, secs));
+}
+
+
+void TestFlow5Lib::bodyBLFlatPlateLaminar()
+{
+    // flat-plate limit: constant radius R >> boundary layer thickness, Ue = V; laminar Cf = 0.664/sqrt(Re_x) (Blasius)
+    double const L=1.0, R=1.0, V=3.0, nu=1.e-5;    // m, m, m/s, m2/s -> Re_L = 3e5
+    std::vector<double> x, r, ue;
+    plateInput(L, R, 400, x, r, ue);
+    BodyBLResult res;
+    QVERIFY2(BodyBL::solve(x, r, ue, V, nu, 1.0, res), res.m_Log.c_str());   // transition forced at the end: laminar over the body
+    for(double xl : {0.1, 0.3, 0.5, 0.8})
+    {
+        int const i = int(std::lround(xl*399));
+        double const Rex = V*x[i]/nu;
+        double const blasius = 0.664/std::sqrt(Rex);
+        QVERIFY2(std::fabs(res.m_Cf[i]/blasius-1.0) < 0.02, qPrintable(QString("x/L=%1 Cf=%2 Blasius=%3").arg(xl).arg(res.m_Cf[i]).arg(blasius)));
+    }
+}
+
+
+void TestFlow5Lib::bodyBLFlatPlateTurbulent()
+{
+    // turbulent flat plate, Re_L = 1e7: local cf = 0.0592 Re_x^-0.2 (White, Viscous Fluid Flow, sect. 6.4, valid 5e5 < Re_x < 1e7)
+    double const L=1.0, R=1.0, V=100.0, nu=1.e-5;    // Re_L = 1e7
+    std::vector<double> x, r, ue;
+    plateInput(L, R, 400, x, r, ue);
+    BodyBLResult res;
+    QVERIFY2(BodyBL::solve(x, r, ue, V, nu, 0.01, res), res.m_Log.c_str());
+    QVERIFY(res.m_bTransition);
+    QVERIFY(res.m_bForcedTransition);
+    for(double xl : {0.3, 0.5, 0.8})
+    {
+        int const i = int(std::lround(xl*399));
+        double const Rex = V*x[i]/nu;
+        double const ref = 0.0592*std::pow(Rex, -0.2);
+        QVERIFY2(std::fabs(res.m_Cf[i]/ref-1.0) < 0.10, qPrintable(QString("x/L=%1 Cf=%2 ref=%3").arg(xl).arg(res.m_Cf[i]).arg(ref)));
+        QVERIFY(res.m_H[i]>1.2 && res.m_H[i]<1.6);
+    }
+}
+
+
+void TestFlow5Lib::bodyBLSpheroidDragIsPlausible()
+{
+    // prolate spheroid, fineness l/d = 5, Re_L = 1.5e7, Ue = V (no panel Cp); Michel and forced-turbulent
+    // plausibility: Hoerner, Fluid-Dynamic Drag (1965), ch. 6: CD_frontal = Cf [1 + 1.5 (d/l)^1.5 + 7 (d/l)^3] Swet/Sfront,
+    // with Cf the flat-plate turbulent value; the Michel run is partly laminar and below it; ASSUMPTION: chapter and coefficients quoted from memory
+    double const a=2.5, b=0.5, V=30.0, nu=1.e-5;   // l = 5 m, d = 1 m; Re_L = V l/nu = 1.5e7
+    double const L = 2.0*a;
+    BodyBLResult res;
+    QVERIFY2(BodyBL::solveFromMesh(spheroidMesh(a, b, 90, 36), false, V, nu, 0.0, res), res.m_Log.c_str());
+    QVERIFY(res.m_bValid);
+    double const Re = V*L/nu;
+    double const Cf = 0.455/std::pow(std::log10(Re), 2.58);      // Prandtl-Schlichting, fully turbulent, White eq. 6-?
+    double const dl = 2.0*b/L;
+    double const Sfront = PI*b*b;
+    double const Swet = res.m_WettedArea_m2;
+    double const hoerner = Cf*(1.0+1.5*std::pow(dl,1.5)+7.0*std::pow(dl,3))*Swet/Sfront;   // CD on frontal area
+    double const cdNatural = res.m_DragOverQ_m2/Sfront;
+    QVERIFY(res.m_XTrOverL>0.0 && res.m_XTrOverL<1.0);
+    QVERIFY(res.m_FrictionOverQ_m2>0.0);
+    // Squire-Young drag and the integrated skin friction agree for Ue = V (no form drag from the pressure) within 5 %
+    QVERIFY2(std::fabs(res.m_FrictionOverQ_m2/res.m_DragOverQ_m2-1.0)<0.05, qPrintable(res.m_Log.c_str()));
+
+    // transition forced near the nose = fully turbulent body, the case Hoerner's estimate refers to
+    BodyBLResult turb;
+    QVERIFY2(BodyBL::solveFromMesh(spheroidMesh(a, b, 90, 36), false, V, nu, 0.02, turb), turb.m_Log.c_str());
+    double const cd = turb.m_DragOverQ_m2/Sfront;
+    QVERIFY2(cd>0.6*hoerner && cd<1.2*hoerner, qPrintable(QString("CD_frontal bodyBL=%1 Hoerner=%2 (Re=%3)").arg(cd).arg(hoerner).arg(Re)));
+    QVERIFY2(cdNatural<cd, "laminar run must have less drag than the fully turbulent one");
+    qInfo("spheroid l/d=5 Re=%.3g: CD_front turbulent=%.4f natural=%.4f Hoerner=%.4f x_tr/L=%.3f Swet=%.3f", Re, cd, cdNatural, hoerner, res.m_XTrOverL, Swet);
+}
+
+
+void TestFlow5Lib::bodyBLRefusesBadInput()
+{
+    std::vector<double> x, r, ue;
+    plateInput(1.0, 1.0, 50, x, r, ue);
+    BodyBLResult res;
+    QVERIFY(!BodyBL::solve(x, r, ue, 0.0, 1.e-5, 0.0, res));
+    QVERIFY(res.m_Log.find("invalid V")!=std::string::npos);
+    QVERIFY(!BodyBL::solve(x, r, ue, 10.0, 1.e-5, 1.5, res));
+    QVERIFY(res.m_Log.find("forced transition")!=std::string::npos);
+    r[10] = std::nan("");
+    QVERIFY(!BodyBL::solve(x, r, ue, 10.0, 1.e-5, 0.0, res));
+    QVERIFY(res.m_Log.find("station 10")!=std::string::npos);
+    QVERIFY(!res.m_bValid);
+}
+
+
+void TestFlow5Lib::bodyBLOffByDefault()
+{
+    // option off: no body BL result on the operating points and the fuselage drag is that of upstream (flat plate)
+    QVERIFY(!PlaneTask::s_ViscExt.m_bBodyBL);
+    QCOMPARE(PlaneTask::s_ViscExt.m_BodyBLXtr, 0.0);
+    PlaneXfl *pPlane = fixture::makePlane("Test plane");
+    PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+    int n = 0;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+    {
+        PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+        if(!pPolar->hasPOpp(pPOpp)) continue;
+        QVERIFY(!pPOpp->m_BodyBL.m_bValid);
+        n++;
+    }
+    QVERIFY(n>0);
+}
+
+void TestFlow5Lib::bodyBLUeFallback()
+{
+    // panel Cp used when plausible; Ue = V for the whole body when too many stations exceed the Ue/V ceiling
+    double const a=2.5, b=0.5, V=30.0, nu=1.e-5;   // m, m, m/s, m2/s
+    std::vector<BodyTriangle> tris = spheroidMesh(a, b, 60, 24);
+    for(BodyTriangle &t : tris) for(int k=0; k<3; k++) t.cp[k] = -0.1;   // Ue/V = 1.05
+    BodyBLResult ok;
+    QVERIFY2(BodyBL::solveFromMesh(tris, true, V, nu, 0.0, ok), ok.m_Log.c_str());
+    QVERIFY(ok.m_bEdgeVelocityFromCp);
+    QVERIFY(!ok.m_bUeFallback);
+
+    for(BodyTriangle &t : tris) for(int k=0; k<3; k++) t.cp[k] = -2.0;   // Ue/V = 1.73 > ceiling everywhere
+    BodyBLResult bad;
+    QVERIFY2(BodyBL::solveFromMesh(tris, true, V, nu, 0.0, bad), bad.m_Log.c_str());
+    QVERIFY(!bad.m_bEdgeVelocityFromCp);
+    QVERIFY(bad.m_bUeFallback);
+    QVERIFY2(bad.m_Log.find("panel Cp unreliable at")!=std::string::npos && bad.m_Log.find("using Ue = V")!=std::string::npos, bad.m_Log.c_str());
+    for(size_t i=4; i<bad.m_UeOverV.size(); i++) QVERIFY(std::fabs(bad.m_UeOverV[i]-1.0)<1.e-12);   // the nose stations are smoothed with the stagnation point
+
+    // the fallback result equals the result without Cp
+    BodyBLResult noCp;
+    QVERIFY(BodyBL::solveFromMesh(tris, false, V, nu, 0.0, noCp));
+    QVERIFY(std::fabs(bad.m_DragOverQ_m2/noCp.m_DragOverQ_m2-1.0)<1.e-12);
+}
+
+
+void TestFlow5Lib::bodyBLInTask()
+{
+    // a plane with a fuselage, viscous T1 polar (XFoil on the fly), fuselage drag on: flat plate vs body boundary layer
+    struct Run {double fuseDrag_m2; BodyBLResult bl;};
+    std::vector<Run> runs;
+    for(int bodyBL=0; bodyBL<2; bodyBL++)
+    {
+        globals::deleteObjects();
+        PlaneXfl *pPlane = fixture::makePlane("Fuse plane");
+        Fuse *pFuse = pPlane->setFuse(true, Fuse::FlatFace);
+        QVERIFY(pFuse!=nullptr);
+        static_cast<FuseXfl*>(pFuse)->makeDefaultFuse();
+        pFuse->makeFuseGeometry();   // wetted area and maximum section dimensions, for the flat-plate drag
+        pPlane->setFusePos(0, -0.8, 0.0, 0.0);
+        pPlane->makePlane(false, false, true);
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 viscous");
+        pPolar->setVelocity(15.0);   // m/s
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(true);
+        pPolar->setIncludeFuseDrag(true);
+        pPolar->setFuseDragMethod(PlanePolar::KARMANSCHOENHERR);
+        PlaneTask::s_ViscExt.m_bBodyBL = (bodyBL==1);
+        PlaneTask task;
+        PlaneTask::s_ViscExt = ViscExtOptions();
+        task.setKeepOpps(true);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList({0.0, 4.0});
+        task.run();
+        QVERIFY2(pPolar->dataSize()==2, qPrintable(QString("points: %1").arg(pPolar->dataSize())));
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+        {
+            PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+            if(!pPolar->hasPOpp(pPOpp)) continue;
+            Run r;
+            r.fuseDrag_m2 = pPolar->aeroForce(pPOpp->alpha()>2.0 ? 1 : 0).fuseDrag();
+            r.bl = pPOpp->m_BodyBL;
+            runs.push_back(r);
+            qInfo("bodybl=%d alpha=%.0f: fuse D/q=%.5f m2 valid=%d x_tr/L=%.3f flat plate=%.5f Ue from Cp=%d fallback=%d", bodyBL, pPOpp->alpha(), r.fuseDrag_m2,
+                  int(r.bl.m_bValid), r.bl.m_XTrOverL, r.bl.m_FlatPlateOverQ_m2, int(r.bl.m_bEdgeVelocityFromCp), int(r.bl.m_bUeFallback));
+            if(bodyBL==1) qInfo("%s", r.bl.m_Log.c_str());
+        }
+        globals::deleteObjects();
+    }
+    QCOMPARE(int(runs.size()), 4);
+    QVERIFY(!runs[0].bl.m_bValid);
+    QVERIFY(runs[2].bl.m_bValid);
+    QVERIFY(runs[2].bl.m_bEdgeVelocityFromCp || runs[2].bl.m_bUeFallback);
+    QVERIFY(runs[0].fuseDrag_m2>0.0);
+    // the flat-plate value reported by the body BL run is the value of the run without it
+    QVERIFY(std::fabs(runs[2].bl.m_FlatPlateOverQ_m2/runs[0].fuseDrag_m2-1.0)<1.e-9);
+    QVERIFY(std::fabs(runs[2].fuseDrag_m2/runs[2].bl.m_DragOverQ_m2-1.0)<1.e-9);
 }
 
 

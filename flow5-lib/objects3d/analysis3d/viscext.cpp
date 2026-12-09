@@ -86,10 +86,10 @@ bool ViscExtOptions::anyActive() const
 
 std::string ViscExtOptions::toString() const
 {
-    return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},"
+    return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},bodybl_xtr={},"
                        "ncrit_band={},tu={}",
                        int(m_bSweepCorrection), m_DecamberMode, int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
-                       int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL),
+                       int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL), m_BodyBLXtr,
                        m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct);
 }
 
@@ -131,6 +131,11 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else if(key=="tailwake")       bOk = parseBool(value, opts.m_bTailWake);
         else if(key=="tailwake_apply") bOk = parseBool(value, opts.m_bTailWakeApply);
         else if(key=="bodybl")         bOk = parseBool(value, opts.m_bBodyBL);
+        else if(key=="bodybl_xtr")
+        {
+            allowed = "a number from 0 to 1 (0 = Michel's criterion, else the forced transition x/L)";
+            bOk = parseDouble(value, opts.m_BodyBLXtr) && opts.m_BodyBLXtr>=0.0 && opts.m_BodyBLXtr<=1.0;
+        }
         else if(key=="lesp_crit")
         {
             allowed = "a finite number > 0";
@@ -155,7 +160,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else
         {
             error = "viscous extensions: unknown key \"" + key + "\"; "
-                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, ncrit_band, tu";
+                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, bodybl_xtr, ncrit_band, tu";
             return false;
         }
 

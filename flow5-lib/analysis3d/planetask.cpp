@@ -42,6 +42,7 @@
 
 
 #include <planetask.h>
+#include <bodybl.h>
 
 #include <geom_params.h>
 #include <mesh_globals.h>
@@ -1301,6 +1302,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
 {
     m_bViscClamped = false;
     m_ViscClampSummary.clear();
+    m_BodyBL = BodyBLResult();
 
     if(QInf<PRECISION)
     {
@@ -1549,6 +1551,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
             {
                 Vector3d ForceFuse, Moment;
                 pFuse->computeViscousForces(m_pPlPolar, alpha, QInf, ForceFuse, Moment);
+                if(m_ViscExt.m_bBodyBL) applyBodyBL(pFuse, alpha, QInf, Cp3Vtx, ForceFuse);
                 m_AF.addFuseDrag(ForceFuse.dot(windD));
                 m_PartAF[ipart].setFuseDrag(ForceFuse.dot(windD));
 
@@ -1610,6 +1613,66 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
         }
     }
     return pPOpp;
+}
+
+
+/**
+ * Replaces the flat-plate fuselage drag by the body boundary layer drag (viscous extension item 9).
+ * The body is sliced normal to x from the panel mesh if panels are present, else from the display triangulation; Ue/V comes from
+ * the panel Cp only in the former case (triangle methods). The flat-plate force is kept if the body BL cannot run.
+ * @param ForceFuse in: the flat-plate drag force, N/q; out: the body BL drag force along the wind direction, N/q
+ */
+bool PlaneTask::applyBodyBL(Fuse const *pFuse, double alpha, double QInf, double const *Cp3Vtx, Vector3d &ForceFuse)
+{
+    Vector3d const windD = objects::windDirection(alpha, 0.0);
+    double const flatPlate = ForceFuse.dot(windD);   // N/q
+
+    std::vector<BodyTriangle> tris;
+    bool bHasCp = false;
+    if(m_pPlPolar->isTriangleMethod() && m_pP3A && Cp3Vtx && !m_pPlPolar->bIgnoreBodyPanels() && pFuse->nPanel3()>0)
+    {
+        bHasCp = true;
+        tris.reserve(pFuse->nPanel3());
+        for(int p=0; p<pFuse->nPanel3(); p++)
+        {
+            Panel3 const &p3 = m_pP3A->m_Panel3.at(pFuse->firstPanel3Index() + p);
+            BodyTriangle bt;
+            for(int k=0; k<3; k++)
+            {
+                Node const &v = p3.vertices()[k];
+                bt.x[k] = v.x;  bt.y[k] = v.y;  bt.z[k] = v.z;
+                bt.cp[k] = Cp3Vtx[3*p3.index()+k];   // ASSUMPTION: Cp3Vtx[3*i+k] is the Cp at vertex k of panel i
+            }
+            tris.push_back(bt);
+        }
+    }
+    else
+    {
+        for(Triangle3d const &t3 : pFuse->triangles())
+        {
+            BodyTriangle bt;
+            for(int k=0; k<3; k++)
+            {
+                bt.x[k] = t3.vertexAt(k).x;  bt.y[k] = t3.vertexAt(k).y;  bt.z[k] = t3.vertexAt(k).z;
+                bt.cp[k] = 0.0;
+            }
+            tris.push_back(bt);
+        }
+    }
+
+    BodyBLResult res;
+    res.m_FlatPlateOverQ_m2 = flatPlate;
+    bool const bOk = BodyBL::solveFromMesh(tris, bHasCp, QInf, m_pPlPolar->viscosity(), m_ViscExt.m_BodyBLXtr, res);
+    traceStdLog("             Fuselage body boundary layer:\n" + res.m_Log);
+    if(!bOk)
+    {
+        m_bWarning = true;
+        traceStdLog("             ...body boundary layer failed; the flat-plate fuselage drag is kept.\n");
+        return false;
+    }
+    m_BodyBL = res;
+    ForceFuse = windD * res.m_DragOverQ_m2;
+    return true;
 }
 
 
@@ -1939,6 +2002,7 @@ PlaneOpp *PlaneTask::createPlaneOpp(double ctrl, double alpha, double beta, doub
 
     pPOpp->m_bOut   = m_bViscClamped;
     pPOpp->m_ViscClampSummary = m_ViscClampSummary;
+    pPOpp->m_BodyBL = m_BodyBL;
 
     pPOpp->m_Mass   = mass;
     pPOpp->m_CoG    = CoG;

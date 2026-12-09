@@ -94,7 +94,8 @@ struct FL5LIB_EXPORT ViscExtOptions
         // (no fields yet)
 
         // item 9: body boundary layer
-        bool m_bBodyBL = false;             /**< key "bodybl" */
+        bool m_bBodyBL = false;             /**< key "bodybl": body boundary layer drag replaces the flat-plate fuselage drag */
+        double m_BodyBLXtr = 0.0;           /**< key "bodybl_xtr": forced transition at x/L in (0,1]; 0 = Michel's criterion */
 };
 
 

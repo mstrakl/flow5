@@ -712,6 +712,20 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
                                 .arg(QString::fromStdString(pOpp->m_ViscClampSummary)));
         }
         if(!pOpp->m_ViscClampSummary.empty()) o["viscous_clamp"] = QString::fromStdString(pOpp->m_ViscClampSummary);
+        if(pOpp->m_BodyBL.m_bValid)
+        {
+            // CD = D/q / reference area; x_tr_over_L = -1 if the body boundary layer stays laminar
+            BodyBLResult const &bb = pOpp->m_BodyBL;
+            double const sref = pPolar->referenceArea();
+            QJsonObject b;
+            b["x_tr_over_L"]    = ctx.num(bb.m_XTrOverL, QString("%1=%2: body_bl.x_tr_over_L").arg(var.key).arg(keyOf(*pOpp)));
+            b["CD_body"]        = ctx.num(bb.m_DragOverQ_m2/sref, QString("%1=%2: body_bl.CD_body").arg(var.key).arg(keyOf(*pOpp)));
+            b["CD_flatplate"]   = ctx.num(bb.m_FlatPlateOverQ_m2/sref, QString("%1=%2: body_bl.CD_flatplate").arg(var.key).arg(keyOf(*pOpp)));
+            b["x_sep_over_L"]   = ctx.num(bb.m_XSepOverL, QString("%1=%2: body_bl.x_sep_over_L").arg(var.key).arg(keyOf(*pOpp)));
+            b["Ue_from_cp"]     = bb.m_bEdgeVelocityFromCp;
+            b["ue_source"]      = bb.m_bEdgeVelocityFromCp ? "panel_cp" : (bb.m_bUeFallback ? "freestream_fallback" : "freestream");
+            o["body_bl"] = b;
+        }
         if(csvRows.isEmpty()) csvHeader << "outside_foil_polar_range";
         row << (bOut ? "1" : "0");
         if(bBand)

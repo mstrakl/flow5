@@ -25,6 +25,7 @@ The options are application settings, not part of the analysis definition.
 | `bodybl` | bool | 0 | 9 Body BL |
 | `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band |
 | `tu` | number in percent > 0, or `tunnel`, `calm`, `thermal`, `propwash` | 0.1 (`calm`) | 3 Ncrit/Tu band |
+| `bodybl_xtr` | number 0 to 1 | 0 | 9 Body BL: forced transition x/L, 0 = Michel's criterion |
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
 
@@ -404,7 +405,78 @@ Planned.
 
 ## 9 Body BL
 
-Planned.
+Replaces the flat-plate fuselage drag (form factor x wetted area x Cf(Re), `PlanePolar::fuseDrag`) by the drag of an
+axisymmetric-equivalent body boundary layer. Option `bodybl=1`; `bodybl_xtr=0.35` forces the transition at x/L = 0.35
+(default 0: Michel's criterion). Only active for viscous plane polars with *Include fuselage drag* on. With `bodybl=0`
+nothing changes (the fuselage drag is the flat-plate value). Code: `flow5-lib/api/bodybl.h`,
+`flow5-lib/objects3d/analysis3d/bodybl.cpp`, hook `PlaneTask::applyBodyBL`. GUI: *Viscous extensions...* > group *Body boundary layer*
+(checkbox and *Transition x/L* field, "Michel" = 0).
+Not stored in the .fl5 file. The moment about the CoG is computed as for the flat-plate drag (force along the wind
+direction at the fuselage CoG).
+
+**Chain.**
+1. *Body geometry.* The fuselage surface triangles (panel mesh if the polar has body panels, else the fuselage's display
+   triangulation) are sliced by 100 planes x = const (cosine spacing). Per slice: perimeter P and area A (fan from the
+   centroid). The equivalent body of revolution has the **radius r = P/2pi** (equal perimeter, so the wetted area is
+   preserved; r = sqrt(A/pi) would preserve the cross-section instead). All fuselage types that have a triangulation or
+   a panel mesh are supported (XFL, sections, flat faces, OCC, STL). If neither exists the flat-plate drag is kept, with a
+   message in the task log.
+2. *Edge velocity.* Triangle-panel methods with fuselage panels: Ue/V = sqrt(1 - Cp), Cp averaged (weighted by length)
+   over each slice, from the Cp at the vertices of the panels; floored at 0.05 and smoothed with two 3-point passes. **If more than 10 % of the stations have Ue/V > 1.5
+   (panel Cp contaminated by a wing wake or by junction panels), the panel Cp is not trusted: Ue = V is used for the whole
+   body and the log says "panel Cp unreliable at N stations, using Ue = V".** Below that fraction, single values are limited
+   to 1.5 with a log warning. Otherwise (VLM/quad methods, body panels ignored): Ue = V, logged ("Ue source" line).
+3. *Laminar*, Thwaites with the Mangler transformation for axisymmetric flow, along the meridian arc length s:
+   r^2 Ue^6 theta^2 = 0.45 nu int_0^s r^2 Ue^5 ds, lambda = theta^2 (dUe/ds)/nu, cf = 2 l(lambda)/Re_theta
+   (the Mangler factors cancel in lambda and cf; White, *Viscous Fluid Flow*, 3rd ed., sect. 4.6 and sect. 4.7,
+   with l and H fits of sect. 4.6). Laminar separation at lambda < -0.09: the boundary layer is made turbulent there
+   (short-bubble assumption, logged).
+4. *Transition.* Michel: Re_theta,tr = 1.174 (1 + 22400/Re_x) Re_x^0.46, Re_x = Ue s/nu (White, sect. 6.8 / Michel 1951), or forced
+   at x/L = `bodybl_xtr`. Reported x/L is the midpoint of the transition interval (natural) or the station (forced).
+5. *Turbulent*, Head's entrainment method with axisymmetric terms (White sect. 6.? and Cebeci & Cousteix):
+   d theta/ds = cf/2 - theta (H+2)/Ue dUe/ds - theta/r dr/ds;  d(r Ue theta H1)/ds = r Ue F(H1),
+   F = 0.0306 (H1-3)^-0.6169, H1 = 3.3 + 0.8234 (H-1.1)^-1.287 (H <= 1.6), 3.3 + 1.5501 (H-0.6778)^-3.064 (H > 1.6);
+   Ludwieg-Tillmann cf = 0.246 10^(-0.678 H) Re_theta^-0.268. Heun integration. Shape factor H = 1.4 at the start.
+   H >= 2.4 is flagged as turbulent separation (logged, `x_sep_over_L`).
+6. *Drag.* Squire-Young at the **tail station** (last station with r >= 5 % of the maximum radius):
+   D/q = 4 pi r_te theta_te (Ue_te/V)^((H_te+5)/2), i.e. D = rho V^2 (2 pi r) theta_inf. A pointed tail is
+   therefore evaluated slightly ahead of the tip, where r theta is still meaningful. A blunt base (r_te >= 5 % of
+   r_max) adds Hoerner's base drag Cd_base = 0.029/sqrt(Cd_forebody) on the base area pi r_te^2 (Hoerner,
+   *Fluid-Dynamic Drag*, 1965, ch. 3), capped at 0.3. D/q (m^2) replaces the fuselage drag in the plane's total.
+   The friction integral int cf (Ue/V)^2 2 pi r ds is logged as a diagnostic.
+
+**JSON** (`run-polar`, per point, only when active): `"body_bl": {"x_tr_over_L" (-1 = laminar), "CD_body", "CD_flatplate"
+(both D/q divided by the polar's reference area), "x_sep_over_L" (-1 = none), "Ue_from_cp", "ue_source": "panel_cp" | "freestream_fallback" | "freestream"}`. The task log has the
+path taken, transition, separation and Cf at six stations.
+
+**Junction / interference drag (not computed; use Extra drag).** Hoerner, *Fluid-Dynamic Drag* (1965), ch. 8
+(interference drag), gives for a wing meeting a body at right angles an extra drag area proportional to the square of the
+wing thickness t at the junction: D_junction/q = CD_int t^2 with CD_int = 17 (t/c)^2 - 0.05 (t/c) - 0.003 (c = chord at the
+junction; roughly halved with a good fillet). **ASSUMPTION: the coefficients are quoted from memory and not verified against the book; check them
+before use.** To use: compute D/q = CD_int t^2 (m^2) for each wing-body and tail-body junction and enter the sum as an
+Extra drag item of the polar (drag area in m^2 if the Extra drag dialog offers it, else CD = D/q / reference area).
+
+**Conventions and assumptions.**
+
+| ASSUMPTION | Cost if wrong |
+|---|---|
+| r = P/2pi equivalent radius (not sqrt(A/pi)); non-circular sections treated as circles of the same perimeter | low to medium: drag within a few % for fineness > 4 |
+| Axisymmetric theory applied to a body at incidence: ring-averaged Cp, no crossflow separation | medium at |alpha| > 8 deg; the drag is underpredicted |
+| Squire-Young exponent (H+5)/2 and factor 4 pi r theta for the axisymmetric case: derived from D = rho V^2 2 pi r theta_inf, not checked against a reference | medium |
+| Pointed tail: formula applied at the last station with r >= 5 % r_max; separation in the real tail region not modelled | medium: tail drag of boat-tailed bodies is the largest uncertainty |
+| Cp3Vtx[3 i + k] is the Cp at vertex k of panel i | high if wrong (Ue wrong); verified only by plausibility |
+| Turbulent start H = 1.4; laminar separation -> immediate turbulent attachment; H clamp 3.0 | low |
+| Hoerner forebody Cd for the base law based on base area; cap 0.3 | low unless blunt base |
+| Wing intersections: the fuselage mesh is used as meshed, slices through the wing root are not corrected; single closed body per fuselage (no twin booms) | low to medium |
+| Equation numbers of White not verified (sections cited) | none on results |
+
+**Limitations.** No wing-body interference on the BL; Ue is the potential value (no displacement effect); no heat or
+roughness; Reynolds number from the polar's viscosity and the point's speed; the CoG moment arm is the fuselage CoG.
+
+**Validation** (`tests/lib`, `bodyBL*`): slicing of a spheroid mesh; flat-plate limit (constant radius, Ue = V): laminar Cf
+vs Blasius 0.664/sqrt(Re_x) within 2 %, turbulent Cf vs 0.0592 Re_x^-0.2 within 10 %; prolate spheroid l/d = 5, Re = 1.5e7,
+frontal-area drag within a band around Hoerner's flat-plate x form-factor estimate; invalid input refused; option off:
+no result on the operating points.
 
 ## Conventions and assumptions
 

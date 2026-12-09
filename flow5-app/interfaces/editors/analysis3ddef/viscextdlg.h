@@ -89,6 +89,7 @@ class ViscExtDlg : public QDialog
         QComboBox *m_pcbTuPreset;
         QDoubleSpinBox *m_pdsbTu;
         QLabel *m_plabBand;
+        QDoubleSpinBox *m_pdsbBodyXtr;
 
         QDialogButtonBox *m_pButtonBox;
 };

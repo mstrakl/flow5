@@ -34,10 +34,12 @@
 #include <stabderivatives.h>
 #include <vorton.h>
 #include <viscext.h>
+#include <bodybl.h>
 
 class Plane;
 class PlaneXfl;
 class WingXfl;
+class Fuse;
 class PlanePolar;
 class PlaneOpp;
 class Node;
@@ -146,6 +148,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         void outputInertiaSummary();
 
         void storePOpp(PlaneOpp *pPOpp);
+        bool applyBodyBL(Fuse const *pFuse, double alpha, double QInf, double const *Cp3Vtx, Vector3d &ForceFuse);
 
     private:
 
@@ -185,6 +188,8 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
 
         bool m_bViscClamped;              /**< true if the viscous drag interpolation had to clamp Cl or Re to the polar mesh's envelope for the point being computed */
         std::string m_ViscClampSummary;   /**< bounded summary of the worst clamped station, for display in the operating point's properties */
+
+        BodyBLResult m_BodyBL;            /**< body boundary layer result of the point being computed (item 9); copied to the PlaneOpp */
 
         ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from s_ViscExt at construction so that a run is not affected by later changes of the static */
 

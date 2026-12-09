@@ -135,6 +135,7 @@ HEADERS += \
     api/stalldiag.h \
     api/ncritband.h \
     api/viscext.h \
+    api/bodybl.h \
     api/vortex.h \
     api/vorton.h \
     api/wingopp.h \
@@ -218,6 +219,7 @@ SOURCES += \
     objects3d/analysis3d/stalldiag.cpp \
     objects3d/analysis3d/ncritband.cpp \
     objects3d/analysis3d/viscext.cpp \
+    objects3d/analysis3d/bodybl.cpp \
     objects3d/analysis3d/wingopp.cpp \
     objects3d/globals/objects_global.cpp \
     objects3d/objects3d.cpp \

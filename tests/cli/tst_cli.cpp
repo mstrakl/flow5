@@ -43,6 +43,8 @@
 
 #include <api/api.h>
 #include <api/foil.h>
+#include <api/fuse.h>
+#include <api/fusexfl.h>
 #include <api/objects2d_globals.h>
 #include <api/flow5-io.h>
 #include <api/objects2d.h>
@@ -378,6 +380,7 @@ class TestCli : public QObject
         void runPolarExtAndStripCsv();
         void runPolarSweepViscous();
         void runPolarNcritBand();
+        void runPolarBodyBL();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -1455,6 +1458,51 @@ void TestCli::runPolarNcritBand()
     QCOMPARE(pLow->dataSize(), 1);
     QCOMPARE(pHigh->dataSize(), 1);
     QCOMPARE(Objects3d::wPolar(pPlane, "OTF polar")->NCrit(), 9.0);
+}
+
+
+void TestCli::runPolarBodyBL()
+{
+    // a plane with a fuselage and a viscous (XFoil on the fly) T1 polar with fuselage drag
+    QString in = path("fuse.fl5");
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        Fuse *pFuse = pPlane->setFuse(true, Fuse::FlatFace);
+        QVERIFY(pFuse!=nullptr);
+        static_cast<FuseXfl*>(pFuse)->makeDefaultFuse();
+        pFuse->makeFuseGeometry();
+        pPlane->setFusePos(0, -0.8, 0.0, 0.0);   // m
+        pPlane->makePlane(false, false, true);
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 viscous");
+        pPolar->setVelocity(15.0);   // m/s
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(true);
+        pPolar->setIncludeFuseDrag(true);
+        pPolar->setFuseDragMethod(PlanePolar::KARMANSCHOENHERR);
+        std::string log;
+        QVERIFY2(io::saveProject(in.toStdString(), log), log.c_str());
+        globals::deleteObjects();
+    }
+    QStringList base = {"run-polar", in, "--plane", "Test plane", "--polar", "T1 viscous", "--values", "0", "--force"};
+
+    CliRun off = runCli(base + QStringList{"--save", path("bl_off.fl5")});
+    QVERIFY2(off.json["ok"].toBool(), qPrintable(off.err));
+    QVERIFY(!off.json["results"].toArray().at(0).toObject().contains("body_bl"));
+
+    CliRun on = runCli(base + QStringList{"--ext", "bodybl=1,bodybl_xtr=0.3", "--save", path("bl_on.fl5")});
+    QVERIFY2(on.json["ok"].toBool(), qPrintable(on.err));
+    QVERIFY(on.json["ext"].toString().contains("bodybl=1") && on.json["ext"].toString().contains("bodybl_xtr=0.3"));
+    QJsonObject o = on.json["results"].toArray().at(0).toObject();
+    QVERIFY2(o.contains("body_bl"), "no body_bl in the JSON of the point");
+    QJsonObject b = o["body_bl"].toObject();
+    for(QString const key : {"x_tr_over_L", "CD_body", "CD_flatplate", "x_sep_over_L", "Ue_from_cp", "ue_source"})
+        QVERIFY2(b.contains(key), qPrintable(key));
+    QVERIFY(b["ue_source"].toString()=="panel_cp" || b["ue_source"].toString()=="freestream_fallback" || b["ue_source"].toString()=="freestream");
+    QVERIFY(b["CD_body"].toDouble()>0.0 && b["CD_flatplate"].toDouble()>0.0);
+    QVERIFY2(std::fabs(b["x_tr_over_L"].toDouble()-0.3)<0.02, "forced transition x/L");
+    // the body BL drag replaced the flat-plate drag in the total viscous drag
+    double const dCDv = o["CDv"].toDouble() - off.json["results"].toArray().at(0).toObject()["CDv"].toDouble();
+    QVERIFY2(std::fabs(dCDv - (b["CD_body"].toDouble()-b["CD_flatplate"].toDouble()))<1.e-6, qPrintable(QString::number(dCDv)));
 }
 
 
