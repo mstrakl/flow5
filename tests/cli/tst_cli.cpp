@@ -29,6 +29,7 @@
  */
 
 #include <cmath>
+#include <complex>
 
 #include <QDir>
 #include <QFile>
@@ -46,6 +47,7 @@
 #include <api/flow5-io.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
+#include <api/planeopp.h>
 #include <api/planepolar.h>
 #include <api/planexfl.h>
 #include <api/serialization.h>
@@ -299,6 +301,35 @@ namespace
     }
 }
 
+    // ------------------------------------------------------------------------------------ run-polar and modes
+    constexpr double SAME_RESULT_TOL    = 0.0;      /**< same code, same inputs, one thread: the CLI and the in-process run give identical doubles; see runPolarT1MatchesInProcess */
+    constexpr double MODE_RELATIVE_TOL  = 1.e-12;   /**< omega_n, zeta and period are computed from the stored eigenvalue with a few flops: rounding only */
+    constexpr double TWO_PI = 6.283185307179586;
+
+    /** A project with the fixture plane and empty T1, T5, T7 and T8 polars (no operating points) */
+    void saveEmptyPolarsProject(QString const &path)
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar")->setVelocity(10.0); // m/s
+        PlanePolar *pT5 = fixture::makePolar(pPlane, xfl::T5POLAR, "T5 polar");
+        pT5->setVelocity(10.0); // m/s
+        pT5->setAlphaSpec(2.0); // deg
+        fixture::makePolar(pPlane, xfl::T7POLAR, "T7 polar");
+        fixture::makePolar(pPlane, xfl::T8POLAR, "T8 polar");
+        fixture::makePolar(pPlane, xfl::T1POLAR, "LLT polar")->setAnalysisMethod(xfl::LLT);
+        std::string log;
+        QVERIFY2(io::saveProject(path.toStdString(), log), log.c_str());
+        globals::deleteObjects();
+    }
+
+    /** The operating points of a polar in the object stores, in store order (ascending key) */
+    std::vector<PlaneOpp const*> poppsOf(std::string const &polarName)
+    {
+        std::vector<PlaneOpp const*> v;
+        for(PlaneOpp const *p : Objects3d::planeOpps()) if(p->polarName()==polarName) v.push_back(p);
+        return v;
+    }
+
 
 class TestCli : public QObject
 {
@@ -336,6 +367,13 @@ class TestCli : public QObject
         void polarPutRefusals();
         void polarPutReplaceDeletesOperatingPoints();
         void polarPutPlaneAndNameOptions();
+
+        void runPolarT1MatchesInProcess();
+        void runPolarT5AndCsv();
+        void runPolarT7ThenModes();
+        void runPolarValueRefusals();
+        void runPolarRefusals();
+        void modesRefusals();
 
         void foilNacaMatchesKnownValues();
         void foilNacaTargets();
@@ -499,7 +537,7 @@ void TestCli::usageErrors()
 
     CliRun r = runCli({"--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
-    QCOMPARE(r.json["commands"].toArray().size(), 5+10);   // info, plane get/put, polar get/put, and the 10 foil commands
+    QCOMPARE(r.json["commands"].toArray().size(), 7+10);   // info, plane get/put, polar get/put, run-polar, modes, and the 10 foil commands
     r = runCli({"foil", "flap", "--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
     QCOMPARE(r.json["commands"].toArray().size(), 1);
@@ -937,6 +975,280 @@ void TestCli::polarPutPlaneAndNameOptions()
     int nOpps = 0;
     for(QJsonValue const &pv : polars) nOpps += pv.toObject()["operating_points"].toInt();
     QCOMPARE(nOpps, N_OPPS); // the original polar keeps its results, the new one has none
+}
+
+
+// ---------------------------------------------------------------------------------------------------- run-polar and modes
+
+void TestCli::runPolarT1MatchesInProcess()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QByteArray inBytes = fileBytes(in);
+
+    // reference: the fixture's in-process run at the same angles
+    std::vector<std::vector<double>> ref; // CL, CDi, Cm, Cl, Cn, CY_body, V
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        for(PlaneOpp const *p : poppsOf("T1 polar"))
+        {
+            AeroForces const &af = p->aeroForces();
+            ref.push_back({af.CL(), af.CDi(), af.Cm(), af.Cli(), af.Cn(), af.Cy(), p->QInf()});
+        }
+        globals::deleteObjects();
+    }
+    QCOMPARE(int(ref.size()), N_OPPS);
+
+    QString out = path("run.fl5");
+    CliRun r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--range", "-2", "6", "4", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["variable"].toObject()["key"].toString(), QString("alpha_deg"));
+    QJsonObject pts = r.json["points"].toObject();
+    QCOMPARE(pts["requested"].toInt(), N_OPPS);
+    QCOMPARE(pts["stored"].toInt(), N_OPPS);
+    QCOMPARE(pts["missing"].toInt(), 0);
+    QCOMPARE(pts["operating_points_after"].toInt(), N_OPPS);
+    QVERIFY(r.json["elapsed_s"].toDouble()>0.0);
+
+    QJsonArray res = r.json["results"].toArray();
+    QCOMPARE(res.size(), N_OPPS);
+    for(int i=0; i<N_OPPS; i++)
+    {
+        QJsonObject o = res.at(i).toObject();
+        QCOMPARE(o["alpha_deg"].toDouble(), ALPHAS_DEG.at(i));
+        QVERIFY(std::abs(o["CL"].toDouble()-ref.at(i).at(0))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["CDi"].toDouble()-ref.at(i).at(1))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["Cm"].toDouble()-ref.at(i).at(2))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["Cl"].toDouble()-ref.at(i).at(3))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["Cn"].toDouble()-ref.at(i).at(4))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["CY_body"].toDouble()-ref.at(i).at(5))<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(o["V_ms"].toDouble()-ref.at(i).at(6))<=SAME_RESULT_TOL);
+        QVERIFY(!o["outside_foil_polar_range"].toBool());
+    }
+
+    // the input is untouched, the copy loads and shows the points
+    QCOMPARE(fileBytes(in), inBytes);
+    CliRun info = runCli({"info", out});
+    int nOpps = 0;
+    for(QJsonValue const &pv : info.json["plane_polars"].toArray()) nOpps += pv.toObject()["operating_points"].toInt();
+    QCOMPARE(nOpps, N_OPPS);
+    QCOMPARE(runCli({"info", in}).json["plane_polars"].toArray().at(0).toObject()["operating_points"].toInt(), 0);
+
+    // a second run at one of the angles replaces that point, it does not add one
+    QString out2 = path("run2.fl5");
+    r = runCli({"run-polar", out, "--plane", "Test plane", "--polar", "T1 polar", "--values", "2", "--save", out2});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["points"].toObject()["operating_points_before"].toInt(), N_OPPS);
+    QCOMPARE(r.json["points"].toObject()["operating_points_after"].toInt(), N_OPPS);
+}
+
+
+void TestCli::runPolarT5AndCsv()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+
+    QString out = path("t5.fl5"), csv = path("t5.csv");
+    CliRun r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T5 polar", "--values", "0,3", "--range", "0", "0", "0", "--save", out, "--csv", csv});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["variable"].toObject()["key"].toString(), QString("beta_deg"));
+    QCOMPARE(r.json["points"].toObject()["requested"].toInt(), 2); // 0 given twice, merged
+    QVERIFY(r.json["warnings"].toArray().size()>0);
+    QJsonArray res = r.json["results"].toArray();
+    QCOMPARE(res.size(), 2);
+    QCOMPARE(res.at(0).toObject()["beta_deg"].toDouble(), 0.0);
+    QCOMPARE(res.at(1).toObject()["beta_deg"].toDouble(), 3.0);
+    QCOMPARE(res.at(1).toObject()["alpha_deg"].toDouble(), 2.0);  // the polar's fixed angle of attack
+    QVERIFY(std::abs(res.at(0).toObject()["CY_body"].toDouble())<std::abs(res.at(1).toObject()["CY_body"].toDouble())); // sideslip makes a side force
+
+    QStringList lines = QString::fromUtf8(fileBytes(csv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 3); // header and one row per point
+    QVERIFY(lines.at(0).startsWith("alpha_deg,beta_deg,"));
+    QCOMPARE(lines.at(1).split(',').size(), lines.at(0).split(',').size());
+
+    // existing CSV and log are protected
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T5 polar", "--values", "0", "--save", path("t5b.fl5"), "--csv", csv});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
+    QVERIFY(!QFileInfo::exists(path("t5b.fl5")));
+}
+
+
+void TestCli::runPolarT7ThenModes()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+
+    // reference: the fixture's in-process run
+    std::complex<double> refEv[8];
+    double refAlpha(0), refV(0);
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        fixture::runT7Polar(pPlane, {0.0});
+        std::vector<PlaneOpp const*> v = poppsOf("T7 polar");
+        QCOMPARE(int(v.size()), 1);
+        for(int i=0; i<8; i++) refEv[i] = v.front()->eigValue(i);
+        refAlpha = v.front()->alpha();
+        refV = v.front()->QInf();
+        globals::deleteObjects();
+    }
+
+    // modes before any run: refused with the hint
+    CliRun r = runCli({"modes", in, "--plane", "Test plane", "--polar", "T7 polar"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("run-polar"));
+
+    QString out = path("t7.fl5"), csv = path("modes.csv");
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T7 polar", "--values", "0", "--save", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["variable"].toObject()["key"].toString(), QString("ctrl"));
+    QCOMPARE(r.json["points"].toObject()["stored"].toInt(), 1);
+    QJsonObject o = r.json["results"].toArray().at(0).toObject();
+    QVERIFY(std::abs(o["alpha_deg"].toDouble()-refAlpha)<=SAME_RESULT_TOL);
+    QVERIFY(std::abs(o["V_ms"].toDouble()-refV)<=SAME_RESULT_TOL);
+    QVERIFY(o.contains("x_np_m"));
+
+    r = runCli({"modes", out, "--plane", "Test plane", "--polar", "T7 polar", "--csv", csv});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonArray points = r.json["points"].toArray();
+    QCOMPARE(points.size(), 1);
+    QJsonObject pt = points.at(0).toObject();
+    QVERIFY(pt["eigenvalues_available"].toBool());
+    QJsonArray modes = pt["modes"].toArray();
+    QCOMPARE(modes.size(), 8);
+
+    int nNamed = 0;
+    for(int i=0; i<8; i++)
+    {
+        QJsonObject m = modes.at(i).toObject();
+        double re = m["eigenvalue_real_1s"].toDouble(), im = m["eigenvalue_imag_rads"].toDouble();
+        QVERIFY(std::isfinite(re) && std::isfinite(im));
+        QVERIFY(std::abs(re-refEv[i].real())<=SAME_RESULT_TOL);
+        QVERIFY(std::abs(im-refEv[i].imag())<=SAME_RESULT_TOL);
+        QCOMPARE(m["set"].toString(), i<4 ? QString("longitudinal") : QString("lateral"));
+        if(!m["name"].isNull()) nNamed++;
+        QCOMPARE(m["eigenvector"].toArray().size(), 4);
+
+        double mag = std::hypot(re, im);
+        if(m["oscillatory"].toBool())
+        {
+            QVERIFY(std::abs(m["omega_n_rads"].toDouble()-mag)<=MODE_RELATIVE_TOL*mag);
+            QVERIFY(std::abs(m["damping_ratio"].toDouble()+re/mag)<=MODE_RELATIVE_TOL);
+            QVERIFY(std::abs(m["frequency_n_hz"].toDouble()-mag/TWO_PI)<=MODE_RELATIVE_TOL*mag);
+            QVERIFY(std::abs(m["period_s"].toDouble()-TWO_PI/std::abs(im))<=MODE_RELATIVE_TOL*TWO_PI/std::abs(im));
+        }
+        else
+        {
+            QVERIFY(m["omega_n_rads"].isNull());
+            QVERIFY(m["damping_ratio"].isNull());
+            QVERIFY(m["period_s"].isNull());
+        }
+        if(re<0.0) QVERIFY(std::abs(m["time_to_half_s"].toDouble()-0.693147180559945/std::abs(re))<=MODE_RELATIVE_TOL/std::abs(re)+1.e-12);
+    }
+    QVERIFY(nNamed>=1);
+    QVERIFY(pt["state_matrices"].toObject()["A_longitudinal"].toObject()["rows"].toArray().size()==4);
+    QVERIFY(pt["stability_derivatives"].toObject()["non_dimensional"].toObject().contains("Cma"));
+
+    QStringList lines = QString::fromUtf8(fileBytes(csv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 9);
+
+    // --ctrl picks the point, a missing one is refused with the available values
+    r = runCli({"modes", out, "--plane", "Test plane", "--polar", "T7 polar", "--ctrl", "0"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["points"].toArray().size(), 1);
+    r = runCli({"modes", out, "--plane", "Test plane", "--polar", "T7 polar", "--ctrl", "-0.5"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("available control values: 0"));
+}
+
+
+void TestCli::runPolarValueRefusals()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QString out = path("never.fl5");
+    QStringList base = {"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--save", out};
+
+    auto usage = [&](QStringList const &extra, QString const &what)
+    {
+        CliRun r = runCli(base + extra);
+        QVERIFY2(r.code==cli::EXIT_USAGE, qPrintable(what+": "+r.json["error"].toString()));
+        QVERIFY2(!QFileInfo::exists(out), qPrintable(what));
+    };
+    usage({}, "no values");
+    usage({"--values", "nan"}, "NaN");
+    usage({"--values", "1,inf"}, "infinity");
+    usage({"--values", "1,abc"}, "text");
+    usage({"--range", "0", "5", "0"}, "step 0");
+    usage({"--range", "0", "5", "-1"}, "negative step");
+    usage({"--range", "5", "0", "1"}, "end below start");
+    usage({"--range", "0", "5"}, "two range values");
+    usage({"--range", "0", "nan", "1"}, "NaN end");
+    usage({"--range", "0", "5000", "1"}, "too many points");
+    usage({"--values", "1", "--threads", "0"}, "0 threads");
+    usage({"--values", "1", "--threads", "x"}, "text threads");
+    usage({"--values", "1", "--bogus", "x"}, "unknown option");
+    QCOMPARE(runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1"}).code, cli::EXIT_USAGE); // no --save
+}
+
+
+void TestCli::runPolarRefusals()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QByteArray inBytes = fileBytes(in);
+    QString out = path("never.fl5");
+
+    CliRun r = runCli({"run-polar", in, "--plane", "Nope", "--polar", "T1 polar", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("available planes: Test plane"));
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "Nope", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("'T1 polar'"));
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T8 polar", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("T8"));
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "LLT polar", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("LLT"));
+    r = runCli({"run-polar", path("missing.fl5"), "--plane", "Test plane", "--polar", "T1 polar", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(!QFileInfo::exists(out));
+
+    // the input is never the output, an existing output needs --force
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1", "--save", in, "--force"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QCOMPARE(fileBytes(in), inBytes);
+    writeText(out, "existing");
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1", "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
+    QCOMPARE(fileBytes(out), QByteArray("existing"));
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1", "--save", out, "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(fileBytes(out)!=QByteArray("existing"));
+    QCOMPARE(fileBytes(in), inBytes);
+
+    // help
+    QVERIFY(runCli({"run-polar", "--help"}).json["ok"].toBool());
+    QVERIFY(runCli({"modes", "--help"}).json["ok"].toBool());
+}
+
+
+void TestCli::modesRefusals()
+{
+    // the T1 polar of the fixture project has points, but is not a stability polar
+    CliRun r = runCli({"modes", m_project, "--plane", "Test plane", "--polar", "T1 polar"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("T7"));
+    r = runCli({"modes", m_project, "--plane", "Nope", "--polar", "T1 polar"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    r = runCli({"modes", m_project, "--plane", "Test plane", "--polar", "Nope"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QCOMPARE(runCli({"modes", m_project, "--plane", "Test plane"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"modes", m_project, "--plane", "Test plane", "--polar", "T7", "--ctrl", "nan"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"modes", m_project, "--plane", "Test plane", "--polar", "T7", "--ctrl", "0", "--all"}).code, cli::EXIT_USAGE);
 }
 
 

@@ -51,23 +51,6 @@ namespace
 {
     constexpr char XML_UNITS[] = "SI: lengths m, areas m2, masses kg, speeds m/s, inertia kg.m2, angles deg";
 
-    /** Names of the polars of a plane, for error messages */
-    QString polarNamesList(std::string const &planeName)
-    {
-        QStringList names;
-        for(PlanePolar const *pPolar : Objects3d::planePolars())
-            if(pPolar->planeName()==planeName) names.append("'"+QString::fromStdString(pPolar->name())+"'");
-        return names.isEmpty() ? QString("none") : names.join(", ");
-    }
-
-    int countPOppsOf(std::string const &planeName, std::string const &polarName)
-    {
-        int n = 0;
-        for(PlaneOpp const *pOpp : Objects3d::planeOpps())
-            if(pOpp->planeName()==planeName && pOpp->polarName()==polarName) n++;
-        return n;
-    }
-
     /** @return the name of the first definition value of the polar that is NaN or infinite, or an empty string if all are finite */
     QString firstNonFiniteField(PlanePolar const &polar)
     {
@@ -271,7 +254,7 @@ cli::Result cli::cmdPolarPut(QStringList const &args, Context &ctx)
         if(!bReplace)
             return fail(QString("polar '%1' already exists for plane '%2' in %3; use --replace to replace it (its operating points are deleted)")
                         .arg(polarName, planeName, projectPath));
-        int nOpps = countPOppsOf(pPlane->name(), stdPolarName);
+        int nOpps = countPolarPOpps(pPlane->name(), stdPolarName);
         r.json["replaced"] = true;
         r.json["operating_points_deleted"] = nOpps;
         ctx.err << "replacing polar '" << polarName << "' of plane '" << planeName << "': " << nOpps << " operating point(s) deleted\n";

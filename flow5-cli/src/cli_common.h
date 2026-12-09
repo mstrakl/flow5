@@ -31,6 +31,7 @@
  * Human-readable messages go to Context::err (stderr), never to stdout.
  */
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMap>
@@ -104,11 +105,20 @@ namespace cli
     /** Names of the planes in the object stores, for error messages */
     QString planeNamesList();
 
+    /** Names of the polars of a plane, for error messages */
+    QString polarNamesList(std::string const &planeName);
+
+    /** Number of operating points of the object stores that belong to this plane and polar */
+    int countPolarPOpps(std::string const &planeName, std::string const &polarName);
+
     /** The flow5 version as "major.minor", from fl5core.h */
     QString versionString();
 
     /** True if both paths designate the same existing file (symbolic and hard links included) */
     bool sameFile(QString const &a, QString const &b);
+
+    /** Writes the data to a temporary file first, then moves it to the path; an existing file is overwritten. @return false and err on failure */
+    bool writeFileAtomic(QString const &path, QByteArray const &data, QString &err);
 
     /**
      * Saves the project of the object stores to a temporary file first, then moves it to the requested name,
@@ -130,6 +140,8 @@ namespace cli
     Result cmdFoil(QString const &sub, QStringList const &args, Context &ctx);
     Result cmdPolarGet(QStringList const &args, Context &ctx);
     Result cmdPolarPut(QStringList const &args, Context &ctx);
+    Result cmdRunPolar(QStringList const &args, Context &ctx);
+    Result cmdModes(QStringList const &args, Context &ctx);
 
     /** The sub-commands of "foil", for the dispatcher and the help */
     QStringList foilSubcommands();

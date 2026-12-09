@@ -9,5 +9,7 @@ SOURCES += $$PWD/cli.cpp \
            $$PWD/cli_common.cpp \
            $$PWD/cmd_foil.cpp \
            $$PWD/cmd_info.cpp \
+           $$PWD/cmd_modes.cpp \
            $$PWD/cmd_plane.cpp \
-           $$PWD/cmd_polar.cpp
+           $$PWD/cmd_polar.cpp \
+           $$PWD/cmd_run.cpp

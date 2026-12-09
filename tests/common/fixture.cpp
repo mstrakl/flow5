@@ -112,7 +112,7 @@ PlaneXfl *fixture::makePlane(std::string const &planeName)
 }
 
 
-static PlanePolar *makePolar(PlaneXfl *pPlane, xfl::enumPolarType type, std::string const &name)
+PlanePolar *fixture::makePolar(PlaneXfl *pPlane, xfl::enumPolarType type, std::string const &name)
 {
     PlanePolar *pPolar = new PlanePolar;
     pPolar->setDefaultSpec(pPlane);

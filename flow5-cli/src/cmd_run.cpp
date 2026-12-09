@@ -1,0 +1,647 @@
+/****************************************************************************
+
+    flow5 application
+    Copyright (C) 2025 André Deperrois 
+    
+    This file is part of flow5.
+
+    flow5 is free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License,
+    or (at your option) any later version.
+
+    flow5 is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty
+    of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+    See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with flow5.
+    If not, see <https://www.gnu.org/licenses/>.
+
+
+*****************************************************************************/
+
+
+
+/**
+ * "run-polar": runs an existing plane polar (types T1 to T7, panel and VLM methods) at the given operating points on a copy
+ * of the project and saves the results in it, as the GUI does: the operating points are added to the polar and stored.
+ * The input project is never modified.
+ *
+ * Library sequence mirrored:
+ *  - polar and mesh preparation of XPlane::setPolar(), xplane.cpp:4942 (inertia and reference dimensions of the plane,
+ *    meshes, flaps, bank angle, wake panels), and XflExecutor::runPanelTask(), xflexecutor.cpp:773;
+ *  - the task set-up of PlaneAnalysisDlg::analyze(), planeanalysisdlg.cpp:336 (setKeepOpps, setObjects,
+ *    setComputeDerivatives, one operating point list per polar type) and XflExecutor::makePlaneTasks(), xflexecutor.cpp:456;
+ *  - PlaneTask::run() on this thread; its log is collected from the task's message queue.
+ * Conventions (AeroForces, aeroforces.h): wind axes x aft along the wind, y unchanged, z up; Cl is positive for the starboard
+ * wing down, Cm nose up, Cn nose to starboard; moments about the polar's CoG; Cl and Cn use the reference span, Cm the
+ * reference chord. Everything is SI, angles in degrees.
+ */
+
+#include <algorithm>
+#include <cmath>
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QStringList>
+
+#include <api/objects2d.h>
+#include <api/objects3d.h>
+#include <api/panelanalysis.h>
+#include <api/plane.h>
+#include <api/planeopp.h>
+#include <api/planepolar.h>
+#include <api/planetask.h>
+#include <api/planexfl.h>
+#include <api/quadmesh.h>
+#include <api/task3d.h>
+#include <api/trimesh.h>
+#include <api/vector3d.h>
+#include <api/wingxfl.h>
+
+#include "cli_common.h"
+
+namespace
+{
+    constexpr double VALUE_MERGE_TOL = 1.e-6;     /**< values closer than this are one operating point; as xflexecutor.cpp:553 */
+    constexpr double RANGE_COUNT_EPS = 1.e-9;     /**< relative slack so that (end-start)/step = 2.9999999999999996 counts 4 points, not 3 */
+    constexpr int    MAX_POINTS      = 1000;      /**< upper limit of operating points of one run, to catch a mistyped step */
+    constexpr int    MAX_THREADS     = 256;       /**< upper limit of --threads */
+    constexpr double ROW_MATCH_TOL   = 1.e-9;     /**< polar row and operating point of the same run have identical keys; slack for rounding only */
+    constexpr double REL_CHANGE_TOL  = 1.e-9;     /**< relative change of a polar definition value reported as a change */
+    constexpr int    MAX_LOG_LINES   = 100;       /**< lines of the task log copied to the JSON */
+
+    constexpr char UNITS_TEXT[] = "SI: lengths m, speeds m/s, forces N, moments N.m, masses kg, angles deg; coefficients are dimensionless";
+    constexpr char CONVENTIONS_TEXT[] =
+        "AeroForces conventions (flow5-lib/api/aeroforces.h): CL, CDi, CDv, CSide in wind axes (x aft along the wind, y unchanged, z up); "
+        "CY_body in body axes; Cl positive for the starboard wing down (induced part only, as the GUI), Cm nose up, Cn nose to starboard, "
+        "moments about the polar CoG; Cl and Cn are divided by q.S.span, Cm by q.S.chord, with the polar's reference dimensions.";
+
+    /** What the operating point values of a polar type mean */
+    struct VariableInfo
+    {
+        QString key;      /**< JSON key and CSV column of the variable */
+        QString unit;
+        QString meaning;
+    };
+
+    /** Source: PlaneTask::loop() for T1 to T5, T6Loop(), T7Loop() (planetask.cpp) */
+    bool variableOf(PlanePolar const &polar, VariableInfo &v)
+    {
+        switch(polar.type())
+        {
+            case xfl::T1POLAR: v = {"alpha_deg", "deg", "angle of attack at the fixed speed of the polar (m/s)"}; return true;
+            case xfl::T2POLAR: v = {"alpha_deg", "deg", "angle of attack; the speed is solved so that lift equals weight"}; return true;
+            case xfl::T3POLAR: v = {"alpha_deg", "deg", "angle of attack; the speed is the glide speed"}; return true;
+            case xfl::T4POLAR: v = {"velocity_ms", "m/s", "free stream speed at the fixed angle of attack of the polar"}; return true;
+            case xfl::T5POLAR: v = {"beta_deg", "deg", "sideslip angle at the fixed speed and angle of attack of the polar"}; return true;
+            case xfl::T6POLAR: v = {"ctrl", "-", "control parameter t: speed, angles, mass and CoG of the polar's ranges at (1-t).min + t.max"}; return true;
+            case xfl::T7POLAR: v = {"ctrl", "-", "control parameter: multiplies the flap settings of the polar; the plane is trimmed (level flight) at each value"}; return true;
+            default: return false;
+        }
+    }
+
+    /** One value of a comma separated list; refuses NaN, infinity and text */
+    QString parseNumber(QString const &text, QString const &what, double &value)
+    {
+        bool bOk = false;
+        value = text.trimmed().toDouble(&bOk);
+        if(!bOk || !std::isfinite(value)) return QString("%1: '%2' is not a finite number").arg(what, text);
+        return QString();
+    }
+
+    QString parseValuesList(QString const &text, std::vector<double> &values)
+    {
+        QStringList items = text.split(',');
+        for(QString const &item : items)
+        {
+            double v = 0;
+            QString err = parseNumber(item, "--values", v);
+            if(!err.isEmpty()) return err;
+            values.push_back(v);
+        }
+        return QString();
+    }
+
+    /** start, end and step as AnalysisRange of the GUI, but the end value is included whenever it is reached within rounding */
+    QString parseRange(QString const &sStart, QString const &sEnd, QString const &sStep, std::vector<double> &values)
+    {
+        double start(0), end(0), step(0);
+        QString err = parseNumber(sStart, "--range start", start);
+        if(err.isEmpty()) err = parseNumber(sEnd,  "--range end",  end);
+        if(err.isEmpty()) err = parseNumber(sStep, "--range step", step);
+        if(!err.isEmpty()) return err;
+
+        if(std::abs(end-start)<VALUE_MERGE_TOL)
+        {
+            if(std::abs(step)>VALUE_MERGE_TOL) return QString("--range: start = end = %1 gives one point, the step must be 0 (found %2)").arg(start).arg(step);
+            values.push_back(start);
+            return QString();
+        }
+        if(step<=VALUE_MERGE_TOL) return QString("--range: the step must be positive (found %1); the range runs from start towards end").arg(step);
+        if(end<start)             return QString("--range: end %1 is below start %2; give the values in increasing order").arg(end).arg(start);
+
+        double dn = (end-start)/step;
+        if(dn>double(MAX_POINTS)) return QString("--range: %1 points requested, the limit is %2").arg(std::floor(dn)+1).arg(MAX_POINTS);
+        int n = int(std::floor(dn*(1.0+RANGE_COUNT_EPS)))+1;
+        for(int i=0; i<n; i++) values.push_back(start+double(i)*step);
+        return QString();
+    }
+
+    /** Takes the "--range a b c" triplets out of the arguments (the values may be negative, which parseArgs would take for options) */
+    QString extractRanges(QStringList const &args, QStringList &rest, std::vector<double> &values, bool &bRange)
+    {
+        bRange = false;
+        for(int i=0; i<args.size(); i++)
+        {
+            if(args.at(i)!="--range")
+            {
+                rest.append(args.at(i));
+                continue;
+            }
+            if(i+3>=args.size()) return "option --range needs three values (expected: --range <start> <end> <step>)";
+            QString err = parseRange(args.at(i+1), args.at(i+2), args.at(i+3), values);
+            if(!err.isEmpty()) return err;
+            bRange = true;
+            i += 3;
+        }
+        return QString();
+    }
+
+    /** Sorts ascending and merges values closer than VALUE_MERGE_TOL, as the GUI executor; @return the merged values */
+    std::vector<double> uniqueSorted(std::vector<double> values, QStringList &merged)
+    {
+        std::sort(values.begin(), values.end());
+        std::vector<double> out;
+        for(double v : values)
+        {
+            if(!out.empty() && std::abs(v-out.back())<VALUE_MERGE_TOL) merged.append(QString::number(v, 'g', 12));
+            else out.push_back(v);
+        }
+        return out;
+    }
+
+    /** The value of the variable of the polar type at which an operating point was computed */
+    double keyOf(PlaneOpp const &opp)
+    {
+        switch(opp.polarType())
+        {
+            case xfl::T4POLAR: return opp.QInf();
+            case xfl::T5POLAR: return opp.beta();
+            case xfl::T6POLAR:
+            case xfl::T7POLAR: return opp.ctrl();
+            default:           return opp.alpha();
+        }
+    }
+
+    struct Column
+    {
+        QString name;
+        double value;
+    };
+
+    /** The scalar results of an operating point; the unit is in the name */
+    QList<Column> oppColumns(PlaneOpp const &opp, PlanePolar const &polar)
+    {
+        AeroForces const &af = opp.aeroForces();
+        double CD = af.CDi()+af.CDv();
+        QList<Column> c =
+        {
+            {"alpha_deg", opp.alpha()}, {"beta_deg", opp.beta()}, {"phi_deg", opp.phi()}, {"ctrl", opp.ctrl()},
+            {"V_ms", opp.QInf()},
+            {"CL", af.CL()}, {"CD", CD}, {"CDi", af.CDi()}, {"CDv", af.CDv()},
+            {"CY_body", af.Cy()}, {"CSide_wind", af.CSide()},
+            {"Cl", af.Cli()}, {"Cm", af.Cm()}, {"Cn", af.Cn()},
+            {"L_over_D", CD>0.0 ? af.CL()/CD : std::nan("")},     // CD <= 0 has no meaningful ratio: reported as null
+            {"x_cp_m", af.centreOfPressure().x},
+            {"mass_kg", opp.mass()}, {"cog_x_m", opp.cog().x}, {"cog_y_m", opp.cog().y}, {"cog_z_m", opp.cog().z},
+            {"dynamic_pressure_Pa", 0.5*polar.density()*opp.QInf()*opp.QInf()},
+        };
+        if(opp.isType7()) c.append({"x_np_m", opp.m_SD.XNP});
+        return c;
+    }
+
+    /** @return the name of the first non-finite result of the point (including eigenvalues for T7), or an empty string */
+    QString firstNonFinite(PlaneOpp const &opp, PlanePolar const &polar)
+    {
+        for(Column const &col : oppColumns(opp, polar))
+        {
+            if(col.name=="L_over_D") continue;  // NaN means "undefined", reported as null
+            if(!std::isfinite(col.value)) return col.name;
+        }
+        if(opp.isType7())
+        {
+            for(int i=0; i<8; i++)
+                if(!std::isfinite(opp.eigValue(i).real()) || !std::isfinite(opp.eigValue(i).imag())) return QString("eigenvalue %1").arg(i+1);
+        }
+        return QString();
+    }
+
+    bool sameValue(double a, double b)
+    {
+        if(std::isnan(a) && std::isnan(b)) return true;
+        return std::abs(a-b)<ROW_MATCH_TOL;
+    }
+
+    /** Removes the polar row that the task added for this operating point (rows have the keys of the point) */
+    void removePolarRowOf(PlanePolar &polar, PlaneOpp const &opp)
+    {
+        for(int i=0; i<polar.dataSize(); i++)
+        {
+            if(sameValue(polar.m_Alpha.at(i), opp.alpha()) && sameValue(polar.m_Beta.at(i), opp.beta()) &&
+               sameValue(polar.m_QInfinite.at(i), opp.QInf()) && sameValue(polar.m_Ctrl.at(i), opp.ctrl()))
+            {
+                polar.removeAt(i);
+                return;
+            }
+        }
+    }
+
+    QString changeNote(QString const &what, double before, double after)
+    {
+        if(std::abs(after-before)<=REL_CHANGE_TOL*std::max(1.0, std::abs(before))) return QString();
+        return QString("%1 updated from the plane: %2 -> %3").arg(what).arg(before, 0, 'g', 10).arg(after, 0, 'g', 10);
+    }
+
+    /** Takes the inertia and reference dimensions from the plane as XPlane::setPolar() does, xplane.cpp:4942; the changes are reported */
+    void refreshPolarFromPlane(Plane const &plane, PlanePolar &polar, cli::Context &ctx)
+    {
+        QStringList notes;
+        if(polar.bAutoInertia())
+        {
+            double m0 = polar.mass();
+            Vector3d cog0 = polar.CoG();
+            double Ixx0 = polar.Ixx();
+            polar.setMass(plane.totalMass());
+            polar.setCoG(plane.CoG_t());
+            polar.setInertiaTensor(plane.Ixx_t(), plane.Iyy_t(), plane.Izz_t(), plane.Ixz_t());
+            notes << changeNote("mass (kg)", m0, polar.mass()) << changeNote("CoG x (m)", cog0.x, polar.CoG().x)
+                  << changeNote("CoG y (m)", cog0.y, polar.CoG().y) << changeNote("CoG z (m)", cog0.z, polar.CoG().z)
+                  << changeNote("Ixx (kg.m2)", Ixx0, polar.Ixx());
+        }
+        if(polar.referenceDim()!=xfl::CUSTOM)
+        {
+            double c0 = polar.referenceChordLength(), s0 = polar.referenceArea(), b0 = polar.referenceSpanLength();
+            polar.setReferenceChordLength(plane.mac());
+            if(polar.referenceDim()==xfl::PLANFORM)
+            {
+                polar.setReferenceArea(plane.planformArea(polar.bIncludeOtherWingAreas()));
+                polar.setReferenceSpanLength(plane.planformSpan());
+            }
+            else if(polar.referenceDim()==xfl::PROJECTED)
+            {
+                polar.setReferenceArea(plane.projectedArea(polar.bIncludeOtherWingAreas()));
+                polar.setReferenceSpanLength(plane.projectedSpan());
+            }
+            notes << changeNote("reference chord (m)", c0, polar.referenceChordLength()) << changeNote("reference area (m2)", s0, polar.referenceArea())
+                  << changeNote("reference span (m)", b0, polar.referenceSpanLength());
+        }
+        for(QString const &n : notes) if(!n.isEmpty()) ctx.warnings.append(n);
+    }
+
+    /** Meshes, flaps, bank angle and wake panels for the polar: XPlane::setPolar(), xplane.cpp:4985 to 5110 */
+    void prepareMesh(Plane &plane, PlanePolar &polar)
+    {
+        // a loaded plane has its definition only: the GUI builds the geometry on the fly, xplane.cpp:4897 (the meshes depend on the polar)
+        // ASSUMPTION: the GUI's Objects3d::makePlaneTriangulation() (fuselage display triangulation, flow5-app) is not needed for the analysis meshes
+        if(!plane.isInitialized()) plane.makePlane(true, false, false);
+
+        PlaneXfl *pPlaneXfl = dynamic_cast<PlaneXfl*>(&plane);
+        if(pPlaneXfl && polar.isQuadMethod()) pPlaneXfl->makeQuadMesh(polar.bThickSurfaces(), polar.bIgnoreBodyPanels());
+        if(polar.isTriangleMethod() && plane.isXflType()) plane.makeTriMesh(polar.bThickSurfaces());
+        plane.restoreMesh();
+
+        constexpr double AOA_PRECISION_DEG = 1.e-4; // AOAPRECISION of the GUI, below which a bank angle is ignored
+        if(polar.type()!=xfl::T6POLAR && polar.type()!=xfl::T4POLAR)
+        {
+            if(pPlaneXfl && polar.hasActiveFlap())
+            {
+                std::string outstring;
+                pPlaneXfl->setFlaps(&polar, 0.0, outstring);
+            }
+            if(std::abs(polar.phi())>AOA_PRECISION_DEG)
+            {
+                if(pPlaneXfl && polar.isQuadMethod()) pPlaneXfl->quadMesh().rotate(0, 0, polar.phi());
+                else if(polar.isTriangleMethod())     plane.triMesh().rotate(0, 0, polar.phi());
+            }
+        }
+        else if(polar.type()==xfl::T6POLAR && pPlaneXfl)
+        {
+            // the angle ranges must match the controls of the plane, xplane.cpp:5070 and xflexecutor.cpp:626
+            int nctrls = 0;
+            for(int iw=0; iw<pPlaneXfl->nWings(); iw++) nctrls += 1 + pPlaneXfl->wingAt(iw)->nFlaps();
+            if(nctrls!=polar.nAngleRangeCtrls()) polar.resetAngleRanges(&plane);
+        }
+
+        constexpr int NX_BUFFER_WAKE_PANELS = 3; // as xplane.cpp:5088 and xflexecutor.cpp:790
+        if(pPlaneXfl && polar.isQuadMethod())
+        {
+            if(!polar.bVortonWake())
+                pPlaneXfl->refQuadMesh().makeWakePanels(polar.NXWakePanel4(), polar.wakePanelFactor(), polar.wakeLength(), Vector3d(1.0, 0, 0), true);
+            else
+                pPlaneXfl->refQuadMesh().makeWakePanels(NX_BUFFER_WAKE_PANELS, 1.0, polar.bufferWakeLength(), Vector3d(1.0, 0, 0), false);
+        }
+        if(polar.isTriangleMethod())
+        {
+            if(!polar.bVortonWake())
+                plane.triMesh().makeWakePanels(polar.NXWakePanel4(), polar.wakePanelFactor(), polar.wakeLength(), Vector3d(1.0, 0, 0), true);
+            else
+                plane.triMesh().makeWakePanels(NX_BUFFER_WAKE_PANELS, 1.0, polar.bufferWakeLength(), Vector3d(1.0, 0, 0), false);
+        }
+    }
+
+    /** True if the line of the task log reports a problem */
+    bool isNotableLine(QString const &line)
+    {
+        static QStringList const words = {"error", "warning", "unsuccessful", "skipping", "discarding", "aborting", "caution",
+                                          "singular", "clamp", "outside", "not converge", "failed", "incompatible"};
+        QString low = line.toLower();
+        for(QString const &w : words) if(low.contains(w)) return true;
+        return false;
+    }
+
+    QString csvNumber(double v)
+    {
+        return std::isfinite(v) ? QString::number(v, 'g', 17) : QString();
+    }
+}
+
+
+cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
+{
+    std::vector<double> values;
+    bool bRange = false;
+    QStringList rest;
+    QString err = extractRanges(args, rest, values, bRange);
+    if(!err.isEmpty()) return usageError("run-polar: "+err);
+
+    ParsedArgs parsed;
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log"}, {"--force"}, parsed);
+    if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
+    if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
+    if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
+    if(err.isEmpty() && !parsed.options.contains("--save")) err = "missing --save <out.fl5> (the project is never modified in place)";
+    if(err.isEmpty() && parsed.options.contains("--values")) err = parseValuesList(parsed.options.value("--values"), values);
+    if(err.isEmpty() && !bRange && !parsed.options.contains("--values")) err = "no operating points: give --range <start> <end> <step> and/or --values v1,v2,...";
+    int nThreads = 0;
+    if(err.isEmpty() && parsed.options.contains("--threads"))
+    {
+        bool bOk = false;
+        nThreads = parsed.options.value("--threads").toInt(&bOk);
+        if(!bOk || nThreads<1 || nThreads>MAX_THREADS) err = QString("--threads must be an integer from 1 to %1 (found '%2')").arg(MAX_THREADS).arg(parsed.options.value("--threads"));
+    }
+    if(!err.isEmpty()) return usageError("run-polar: "+err);
+
+    QStringList merged;
+    values = uniqueSorted(values, merged);
+    if(int(values.size())>MAX_POINTS) return usageError(QString("run-polar: %1 operating points requested, the limit is %2").arg(values.size()).arg(MAX_POINTS));
+    if(!merged.isEmpty()) ctx.warnings.append(QString("duplicate values merged (closer than %1): %2").arg(VALUE_MERGE_TOL).arg(merged.join(", ")));
+
+    QString projectPath = parsed.positionals.at(0);
+    QString planeName = parsed.options.value("--plane");
+    QString polarName = parsed.options.value("--polar");
+    QString savePath = parsed.options.value("--save");
+    QString csvPath = parsed.options.value("--csv");
+    QString logPath = parsed.options.value("--log");
+
+    if(sameFile(projectPath, savePath))
+        return fail(QString("--save %1 is the input project; the input is never modified, give another file").arg(savePath));
+    if(QFileInfo::exists(savePath) && !parsed.hasFlag("--force"))
+        return fail(QString("--save file %1 exists; use --force to overwrite it").arg(savePath));
+    for(QString const &outPath : {csvPath, logPath})
+    {
+        if(outPath.isEmpty()) continue;
+        if(sameFile(projectPath, outPath) || sameFile(savePath, outPath))
+            return fail(QString("the output file %1 is a project file; give another file").arg(outPath));
+        if(QFileInfo::exists(outPath) && !parsed.hasFlag("--force"))
+            return fail(QString("the output file %1 exists; use --force to overwrite it").arg(outPath));
+    }
+
+    ObjectGuard guard;
+    err = loadProjectFile(projectPath);
+    if(!err.isEmpty()) return fail(err);
+
+    Plane *pPlane = Objects3d::plane(planeName.toStdString());
+    if(!pPlane)
+        return fail(QString("plane '%1' not found in %2; available planes: %3").arg(planeName, projectPath, planeNamesList()));
+    PlanePolar *pPolar = Objects3d::wPolar(pPlane, polarName.toStdString());
+    if(!pPolar)
+        return fail(QString("polar '%1' not found for plane '%2'; available polars: %3").arg(polarName, planeName, polarNamesList(pPlane->name())));
+
+    VariableInfo var;
+    if(pPolar->isType8())
+        return fail(QString("polar '%1' is of type T8, which needs (alpha, beta, speed) triples; run-polar supports T1 to T7").arg(polarName));
+    if(!variableOf(*pPolar, var))
+        return fail(QString("polar '%1' is of type %2, which cannot be run; run-polar supports T1 to T7").arg(polarName, polarTypeName(pPolar->type())));
+    if(!pPolar->isPanelMethod())
+        return fail(QString("polar '%1' uses the LLT method, which run-polar does not support (panel and VLM methods only)").arg(polarName));
+    if(pPolar->planeName()!=pPlane->name())
+        return fail(QString("polar '%1' belongs to plane '%2', not '%3'").arg(polarName, QString::fromStdString(pPolar->planeName()), planeName));
+
+    if(pPlane->isXflType())
+    {
+        // as XPlane::onCalculate(), xplane.cpp:4742: all the foils of the plane must be in the project
+        PlaneXfl const *pPlaneXfl = dynamic_cast<PlaneXfl const*>(pPlane);
+        QStringList missing;
+        for(int iw=0; iw<pPlaneXfl->nWings(); iw++)
+        {
+            WingXfl const *pWing = pPlaneXfl->wingAt(iw);
+            for(int l=0; l<pWing->nSections(); l++)
+            {
+                for(std::string const &foilName : {pWing->rightFoilName(l), pWing->leftFoilName(l)})
+                    if(!Objects2d::foil(foilName) && !missing.contains(QString::fromStdString(foilName))) missing.append(QString::fromStdString(foilName));
+            }
+        }
+        if(!missing.isEmpty()) return fail(QString("plane '%1': foil(s) not found in the project: %2; nothing computed").arg(planeName, missing.join(", ")));
+    }
+
+    int nPOppsBefore = countPolarPOpps(pPlane->name(), pPolar->name());
+    int nRowsBefore = pPolar->dataSize();
+
+    // the same polar, plane and settings as the GUI would use
+    refreshPolarFromPlane(*pPlane, *pPolar, ctx);
+    prepareMesh(*pPlane, *pPolar);
+
+    QElapsedTimer clock;
+    clock.start();
+
+    Task3d::setCancelled(false);
+    TriMesh::setCancelled(false);
+    PlaneTask task;
+    task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
+    task.setObjects(pPlane, pPolar);
+    task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
+    if(pPolar->isType6())      task.setCtrlOppList(values);
+    else if(pPolar->isType7()) task.setStabOppList(values);
+    else                       task.setOppList(values);
+
+    // PanelAnalysis::s_MaxThreads is global: restored after the run
+    if(nThreads>0) PanelAnalysis::setMaxThreadCount(nThreads);
+    ctx.err << "running " << polarTypeName(pPolar->type()) << " polar '" << polarName << "' of plane '" << planeName << "' at "
+            << int(values.size()) << " point(s)\n";
+    ctx.err.flush();
+
+    task.setAnalysisStatus(xfl::RUNNING);
+    task.run();
+
+    // the log of the task: it queues the messages when nobody reads them, so that it is complete here
+    QString taskLog;
+    while(!task.m_QueueVPW.empty())
+    {
+        taskLog += QString::fromStdString(task.m_QueueVPW.front().message());
+        task.m_QueueVPW.pop();
+    }
+    double elapsed_s = double(clock.elapsed())/1000.0;
+
+    // the stored points
+    std::vector<PlaneOpp*> stored = task.planeOppList();
+    QJsonArray resultsJson, droppedJson;
+    QStringList csvRows;
+    QStringList csvHeader;
+    std::vector<double> storedKeys, droppedKeys;
+    int nStored = 0, nDropped = 0, nOutOfRange = 0;
+    for(PlaneOpp *pOpp : stored)
+    {
+        QString bad = firstNonFinite(*pOpp, *pPolar);
+        if(!bad.isEmpty())
+        {
+            // the task has already stored it: removed again, never saved with a NaN
+            QJsonObject d;
+            d[var.key] = ctx.num(keyOf(*pOpp), "dropped point value");
+            d["reason"] = QString("%1 is NaN or infinite").arg(bad);
+            droppedJson.append(d);
+            nDropped++;
+            droppedKeys.push_back(keyOf(*pOpp));
+            removePolarRowOf(*pPolar, *pOpp);
+            Objects3d::deletePlaneOpp(pOpp);
+            continue;
+        }
+
+        QList<Column> cols = oppColumns(*pOpp, *pPolar);
+        QJsonObject o;
+        QStringList row;
+        for(Column const &c : cols)
+        {
+            o[c.name] = ctx.num(c.value, QString("%1=%2: %3").arg(var.key).arg(keyOf(*pOpp)).arg(c.name));
+            if(csvRows.isEmpty()) csvHeader << c.name;
+            row << csvNumber(c.value);
+        }
+        bool bOut = pOpp->isOut();
+        o["outside_foil_polar_range"] = bOut;
+        if(bOut)
+        {
+            nOutOfRange++;
+            ctx.warnings.append(QString("%1=%2: viscous interpolation outside the foil polars (%3)").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10)
+                                .arg(QString::fromStdString(pOpp->m_ViscClampSummary)));
+        }
+        if(!pOpp->m_ViscClampSummary.empty()) o["viscous_clamp"] = QString::fromStdString(pOpp->m_ViscClampSummary);
+        if(csvRows.isEmpty()) csvHeader << "outside_foil_polar_range";
+        row << (bOut ? "1" : "0");
+        csvRows.append(row.join(','));
+        resultsJson.append(o);
+        storedKeys.push_back(keyOf(*pOpp));
+        nStored++;
+    }
+
+    // requested values without a stored point
+    QJsonArray missingJson;
+    for(double v : values)
+    {
+        bool bFound = false;
+        for(double k : storedKeys)  if(std::abs(k-v)<VALUE_MERGE_TOL) {bFound = true; break;}
+        for(double k : droppedKeys) if(std::abs(k-v)<VALUE_MERGE_TOL) {bFound = true; break;}  // reported under non_finite
+        if(!bFound) missingJson.append(ctx.num(v, "missing value"));
+    }
+    int nMissing = int(missingJson.size());
+
+    // problems reported by the task
+    QJsonArray notable;
+    int nNotable = 0;
+    for(QString const &line : taskLog.split('\n'))
+    {
+        if(line.trimmed().isEmpty() || !isNotableLine(line)) continue;
+        if(nNotable++<MAX_LOG_LINES) notable.append(line.trimmed());
+    }
+    if(nNotable>MAX_LOG_LINES) ctx.warnings.append(QString("%1 problem lines in the task log, the first %2 are in task.messages; use --log for the full log").arg(nNotable).arg(MAX_LOG_LINES));
+    if(task.hasErrors()) ctx.warnings.append("the task reports errors (see task.messages and --log)");
+    else if(task.hasWarning()) ctx.warnings.append("the task reports warnings (see task.messages and --log)");
+
+    Result r;
+    r.json["plane"] = planeName;
+    r.json["polar"] = polarName;
+    r.json["type"] = polarTypeName(pPolar->type());
+    QJsonObject variable;
+    variable["key"] = var.key;
+    variable["unit"] = var.unit;
+    variable["meaning"] = var.meaning;
+    r.json["variable"] = variable;
+    r.json["viscous"] = pPolar->isViscous();
+    r.json["units"] = UNITS_TEXT;
+    r.json["conventions"] = CONVENTIONS_TEXT;
+    QJsonArray reqJson;
+    for(double v : values) reqJson.append(v);
+    r.json["values"] = reqJson;
+    QJsonObject counts;
+    counts["requested"] = int(values.size());
+    counts["converged"] = nStored+nDropped;
+    counts["stored"] = nStored;
+    counts["non_finite_dropped"] = nDropped;
+    counts["missing"] = nMissing;
+    counts["outside_foil_polar_range"] = nOutOfRange;
+    counts["polar_points_before"] = nRowsBefore;
+    counts["polar_points_after"] = pPolar->dataSize();
+    counts["operating_points_before"] = nPOppsBefore;
+    counts["operating_points_after"] = countPolarPOpps(pPlane->name(), pPolar->name());
+    r.json["points"] = counts;
+    r.json["missing_values"] = missingJson;
+    r.json["non_finite"] = droppedJson;
+    r.json["results"] = resultsJson;
+    QJsonObject taskJson;
+    taskJson["errors"] = task.hasErrors();
+    taskJson["warnings"] = task.hasWarning();
+    taskJson["messages"] = notable;
+    if(nThreads>0) taskJson["threads"] = nThreads; else taskJson["threads"] = "library default";
+    r.json["task"] = taskJson;
+    r.json["elapsed_s"] = elapsed_s;
+
+    if(nThreads>0) PanelAnalysis::setMaxThreadCount(1); // library default, panelanalysis.cpp:55
+
+    if(!logPath.isEmpty())
+    {
+        QString werr;
+        if(!writeFileAtomic(logPath, taskLog.toUtf8(), werr)) ctx.warnings.append("the log file was not written: "+werr);
+        else r.json["log"] = QFileInfo(logPath).absoluteFilePath();
+    }
+
+    if(nStored==0)
+    {
+        r.code = EXIT_FAILED;
+        r.error = QString("no operating point was computed (%1 requested); nothing saved; see task.messages").arg(values.size());
+        return r;
+    }
+
+    if(!csvPath.isEmpty())
+    {
+        QString text = csvHeader.join(',') + "\n" + csvRows.join('\n') + "\n";
+        QString werr;
+        if(!writeFileAtomic(csvPath, text.toUtf8(), werr)) return fail("could not write the CSV: "+werr);
+        r.json["csv"] = QFileInfo(csvPath).absoluteFilePath();
+    }
+
+    err = saveProjectAtomic(savePath);
+    if(!err.isEmpty()) return fail(err);
+    ctx.err << "project saved to " << savePath << "\n";
+    r.json["saved"] = QFileInfo(savePath).absoluteFilePath();
+
+    if(nMissing>0 || nDropped>0)
+    {
+        r.code = EXIT_FAILED;
+        r.error = QString("%1 of %2 operating points stored (%3 not computed, %4 with NaN or infinity dropped); the stored points are saved in %5")
+                  .arg(nStored).arg(values.size()).arg(nMissing).arg(nDropped).arg(savePath);
+    }
+    return r;
+}

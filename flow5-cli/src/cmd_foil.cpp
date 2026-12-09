@@ -271,19 +271,6 @@ namespace
         return names;
     }
 
-    bool writeFileAtomic(QString const &path, QByteArray const &data, QString &err)
-    {
-        QString tmpPath = path + ".tmp";
-        QFile f(tmpPath);
-        if(!f.open(QIODevice::WriteOnly)) {err = QString("could not open %1 for writing: %2").arg(tmpPath, f.errorString()); return false;}
-        bool bOk = f.write(data)==data.size();
-        f.close();
-        if(!bOk || f.error()!=QFileDevice::NoError) {QFile::remove(tmpPath); err = QString("error while writing %1").arg(tmpPath); return false;}
-        if(QFileInfo::exists(path) && !QFile::remove(path)) {QFile::remove(tmpPath); err = QString("could not overwrite %1").arg(path); return false;}
-        if(!QFile::rename(tmpPath, path)) {QFile::remove(tmpPath); err = QString("could not move %1 to %2").arg(tmpPath, path); return false;}
-        return true;
-    }
-
     /** Writes the foil to the .dat file given by -o (Foil::exportFoilToDat, as XDirect::onExportCurFoilToDat) */
     QString exportDat(Foil const *pFoil, QString const &path)
     {

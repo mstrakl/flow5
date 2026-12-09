@@ -37,6 +37,8 @@
 #include <api/objects2d.h>
 #include <api/objects3d.h>
 #include <api/plane.h>
+#include <api/planeopp.h>
+#include <api/planepolar.h>
 #include <api/units.h>
 
 #include "cli_common.h"
@@ -157,6 +159,24 @@ QString cli::planeNamesList()
 }
 
 
+QString cli::polarNamesList(std::string const &planeName)
+{
+    QStringList names;
+    for(PlanePolar const *pPolar : Objects3d::planePolars())
+        if(pPolar->planeName()==planeName) names.append("'"+QString::fromStdString(pPolar->name())+"'");
+    return names.isEmpty() ? QString("none") : names.join(", ");
+}
+
+
+int cli::countPolarPOpps(std::string const &planeName, std::string const &polarName)
+{
+    int n = 0;
+    for(PlaneOpp const *pOpp : Objects3d::planeOpps())
+        if(pOpp->planeName()==planeName && pOpp->polarName()==polarName) n++;
+    return n;
+}
+
+
 QString cli::versionString()
 {
     return QString("%1.%2").arg(MAJOR_VERSION).arg(MINOR_VERSION);
@@ -168,6 +188,20 @@ bool cli::sameFile(QString const &a, QString const &b)
     std::error_code ec;
     bool bSame = std::filesystem::equivalent(a.toStdString(), b.toStdString(), ec);
     return !ec && bSame;
+}
+
+
+bool cli::writeFileAtomic(QString const &path, QByteArray const &data, QString &err)
+{
+    QString tmpPath = path + ".tmp";
+    QFile f(tmpPath);
+    if(!f.open(QIODevice::WriteOnly)) {err = QString("could not open %1 for writing: %2").arg(tmpPath, f.errorString()); return false;}
+    bool bOk = f.write(data)==data.size();
+    f.close();
+    if(!bOk || f.error()!=QFileDevice::NoError) {QFile::remove(tmpPath); err = QString("error while writing %1").arg(tmpPath); return false;}
+    if(QFileInfo::exists(path) && !QFile::remove(path)) {QFile::remove(tmpPath); err = QString("could not overwrite %1").arg(path); return false;}
+    if(!QFile::rename(tmpPath, path)) {QFile::remove(tmpPath); err = QString("could not move %1 to %2").arg(tmpPath, path); return false;}
+    return true;
 }
 
 

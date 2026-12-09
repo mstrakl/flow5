@@ -28,6 +28,8 @@
 #include <string>
 #include <vector>
 
+#include <api/enums_objects.h>
+
 class PlaneXfl;
 class PlanePolar;
 
@@ -39,6 +41,9 @@ namespace fixture
 {
     /** Creates the NACA foils and the plane with a main wing, an elevator and a fin, and inserts them in the object stores */
     PlaneXfl *makePlane(std::string const &planeName);
+
+    /** Creates an inviscid polar of the given type without results and inserts it in the object stores */
+    PlanePolar *makePolar(PlaneXfl *pPlane, xfl::enumPolarType type, std::string const &name);
 
     /** Creates a T1 polar and runs it at the given angles of attack (degrees); the operating points are kept */
     PlanePolar *runT1Polar(PlaneXfl *pPlane, std::vector<double> const &alphas_deg);
