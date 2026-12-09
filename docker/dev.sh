@@ -4,6 +4,7 @@
 #   ./docker/dev.sh image                 build (or update) the container image
 #   ./docker/dev.sh build [release|debug] incremental build   -> build/<config>/
 #   ./docker/dev.sh test  [release|debug] build, then run the automated tests (headless)
+#   ./docker/dev.sh cli   [release|debug] build, then build the command line tool -> build/<config>/flow5-cli/
 #   ./docker/dev.sh run   [release|debug] [-- flow5 args]  start the GUI from the container
 #   ./docker/dev.sh appimage              release build + AppImage -> build/dist/
 #   ./docker/dev.sh shell                 interactive shell in the container
@@ -16,7 +17,7 @@
 #   ENGINE=docker|podman   container engine (default: docker, else podman)
 #   FLOW5_IMAGE=...        image name (default: flow5-build:latest)
 #   QT_QPA_PLATFORM=...    Qt platform for `run` (default: xcb, via XWayland on Wayland)
-#   TESTS="lib gui"        test programs for `test` (default: both; CI runs lib only)
+#   TESTS="lib gui cli"    test programs for `test` (default: all; CI runs lib only)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -99,6 +100,9 @@ case "$cmd" in
     test)
         [[ -n "${TESTS:-}" ]] && EXTRA_ARGS+=(-e TESTS)
         run_in packaging/linux/test.sh "$(config_arg "${1:-}")"
+        ;;
+    cli)
+        run_in packaging/linux/cli.sh "$(config_arg "${1:-}")"
         ;;
     run)
         cfg=release

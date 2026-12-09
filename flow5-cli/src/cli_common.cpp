@@ -1,0 +1,152 @@
+/****************************************************************************
+
+    flow5 application
+    Copyright (C) 2025 André Deperrois 
+    
+    This file is part of flow5.
+
+    flow5 is free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License,
+    or (at your option) any later version.
+
+    flow5 is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty
+    of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+    See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with flow5.
+    If not, see <https://www.gnu.org/licenses/>.
+
+
+*****************************************************************************/
+
+
+#include <cmath>
+#include <filesystem>
+
+#include <QFileInfo>
+
+#include <api/api.h>
+#include <api/fl5core.h>
+#include <api/flow5-io.h>
+#include <api/objects2d.h>
+#include <api/objects3d.h>
+#include <api/plane.h>
+#include <api/units.h>
+
+#include "cli_common.h"
+
+
+QJsonValue cli::Context::num(double value, QString const &what)
+{
+    if(!std::isfinite(value))
+    {
+        warnings.append(QString("non-finite value replaced by null: %1").arg(what));
+        return QJsonValue(QJsonValue::Null);
+    }
+    return QJsonValue(value);
+}
+
+
+QString cli::parseArgs(QStringList const &args, QStringList const &valueOptions, QStringList const &flagOptions, ParsedArgs &parsed)
+{
+    parsed = ParsedArgs();
+    for(int i=0; i<args.size(); i++)
+    {
+        QString const &a = args.at(i);
+        if(!a.startsWith('-') || a=="-")
+        {
+            parsed.positionals.append(a);
+            continue;
+        }
+
+        QString name = a;
+        QString value;
+        bool bInlineValue = false;
+        if(a.startsWith("--") && a.contains('='))
+        {
+            name  = a.section('=', 0, 0);
+            value = a.section('=', 1);
+            bInlineValue = true;
+        }
+
+        if(valueOptions.contains(name))
+        {
+            if(!bInlineValue)
+            {
+                if(i+1>=args.size()) return QString("option %1 needs a value (expected: %1 <value>, found: end of arguments)").arg(name);
+                value = args.at(++i);
+            }
+            if(parsed.options.contains(name)) return QString("option %1 given more than once").arg(name);
+            parsed.options.insert(name, value);
+        }
+        else if(flagOptions.contains(name) && !bInlineValue)
+        {
+            if(!parsed.flags.contains(name)) parsed.flags.append(name);
+        }
+        else
+        {
+            QStringList known = valueOptions + flagOptions;
+            return QString("unknown option '%1' (known options: %2)").arg(a, known.isEmpty() ? QString("none") : known.join(", "));
+        }
+    }
+    return QString();
+}
+
+
+QString cli::checkPositionals(ParsedArgs const &parsed, int expected, QString const &description)
+{
+    if(parsed.positionals.size()!=expected)
+        return QString("expected %1 positional argument(s) (%2), found %3").arg(expected).arg(description).arg(parsed.positionals.size());
+    return QString();
+}
+
+
+void cli::setSI()
+{
+    Units::g_LengthUnit   = Units::M;
+    Units::g_SpeedUnit    = Units::MS;
+    Units::g_AreaUnit     = Units::M2;
+    Units::g_MassUnit     = Units::KG;
+    Units::g_ForceUnit    = Units::N;
+    Units::g_MomentUnit   = Units::NM;
+    Units::g_PressureUnit = Units::PA;
+    Units::g_InertiaUnit  = Units::KGM2;
+    Units::g_FluidUnitType = Units::IS;
+    globals::updateUnits();
+}
+
+
+cli::ObjectGuard::ObjectGuard()  {globals::deleteObjects();}
+cli::ObjectGuard::~ObjectGuard() {globals::deleteObjects();}
+
+
+QString cli::loadProjectFile(QString const &path)
+{
+    QFileInfo fi(path);
+    if(!fi.exists())      return QString("project file not found: %1").arg(path);
+    if(!fi.isFile())      return QString("project path is not a file: %1").arg(path);
+
+    globals::deleteObjects(); // the loader appends to the object stores
+
+    std::string log;
+    if(!io::loadProject(path.toStdString(), log))
+        return QString("could not load the project %1: %2").arg(path, QString::fromStdString(log).trimmed());
+    return QString();
+}
+
+
+QString cli::planeNamesList()
+{
+    QStringList names;
+    for(Plane const *pPlane : Objects3d::planes()) names.append(QString::fromStdString(pPlane->name()));
+    return names.isEmpty() ? QString("none") : names.join(", ");
+}
+
+
+QString cli::versionString()
+{
+    return QString("%1.%2").arg(MAJOR_VERSION).arg(MINOR_VERSION);
+}
