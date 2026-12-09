@@ -16,6 +16,7 @@
 #   ENGINE=docker|podman   container engine (default: docker, else podman)
 #   FLOW5_IMAGE=...        image name (default: flow5-build:latest)
 #   QT_QPA_PLATFORM=...    Qt platform for `run` (default: xcb, via XWayland on Wayland)
+#   TESTS="lib gui"        test programs for `test` (default: both; CI runs lib only)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -96,6 +97,7 @@ case "$cmd" in
         run_in packaging/linux/build.sh "$(config_arg "${1:-}")"
         ;;
     test)
+        [[ -n "${TESTS:-}" ]] && EXTRA_ARGS+=(-e TESTS)
         run_in packaging/linux/test.sh "$(config_arg "${1:-}")"
         ;;
     run)

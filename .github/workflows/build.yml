@@ -88,9 +88,10 @@ jobs:
           export VERSION="${{ needs.version.outputs.version }}"
           packaging/ci-run.sh ./docker/dev.sh appimage
 
-      # reuses the release build above; a failing test stops the release
+      # reuses the release build above; a failing test stops the release.
+      # Only the headless library tests: the GUI tests are run locally.
       - name: Tests
-        run: packaging/ci-run.sh ./docker/dev.sh test
+        run: TESTS=lib packaging/ci-run.sh ./docker/dev.sh test
 
       - name: Name the package after the version
         run: |

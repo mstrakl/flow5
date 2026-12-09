@@ -17,7 +17,8 @@ INCLUDEPATH += $$PWD/../../flow5-io-lib/api
 LIBS += -L$$FL5BUILD/XFoil-lib -lXFoil
 LIBS += -L$$FL5BUILD/flow5-lib -lflow5-lib
 LIBS += -L$$FL5BUILD/flow5-io-lib -lflow5-io-lib
-LIBS += -lopenblasp
+# the build image links libopenblasp.so in /usr/local/lib (see docker/Dockerfile), not a default linker path
+LIBS += -L/usr/local/lib -lopenblasp
 
 # flow5-lib headers include OpenCascade headers
 INCLUDEPATH += /usr/local/include/opencascade /usr/include/opencascade

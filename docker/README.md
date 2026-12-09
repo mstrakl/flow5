@@ -11,6 +11,7 @@ Requirements: Docker (or Podman) on a Linux host.
 ./docker/dev.sh build          # incremental release build  -> build/release/
 ./docker/dev.sh run            # start the GUI from the container
 ./docker/dev.sh test           # build, then run the automated tests headless (tests/)
+TESTS=lib ./docker/dev.sh test # library tests only, as in CI (GUI tests run locally only)
 ./docker/dev.sh build debug    # separate debug tree        -> build/debug/
 ./docker/dev.sh run debug
 ./docker/dev.sh appimage       # -> build/dist/flow5-<version>-x86_64.AppImage
