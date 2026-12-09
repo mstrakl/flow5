@@ -92,6 +92,7 @@ namespace
             {"re_normal",  [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_ReNormal, m);}},
             {"dclda2d",    [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_dClda2D, m);}},   // 1/deg
             {"lesp",       [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_LESP, m);}},
+            {"cl_margin",  [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_ClMargin, m);}},   // Clmax_2D(Re) - Cl_strip
             {"eta_t",      [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_EtaT, m);}},
             {"flags",      [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_Flags, m);}},   // StripExt::StripFlag bitmask
         };

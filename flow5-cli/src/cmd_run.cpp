@@ -61,6 +61,7 @@
 #include <api/task3d.h>
 #include <api/trimesh.h>
 #include <api/vector3d.h>
+#include <api/stalldiag.h>
 #include <api/viscext.h>
 #include <api/tailwake.h>
 #include <numeric>
@@ -564,6 +565,37 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             o[c.name] = ctx.num(c.value, QString("%1=%2: %3").arg(var.key).arg(keyOf(*pOpp)).arg(c.name));
             if(csvRows.isEmpty()) csvHeader << c.name;
             row << csvNumber(c.value);
+        }
+        if(viscExt.m_bStallDiagnostics)
+        {
+            std::vector<SpanDistribs const*> sds;
+            for(int iw=0; iw<pOpp->nWOpps(); iw++) sds.push_back(&pOpp->WOpp(iw).m_SpanDistrib);
+            StallDiag::Summary const sum = StallDiag::summarize(sds);
+            QJsonObject sd;
+            sd["available"] = sum.bValid;
+            if(sum.bValid)
+            {
+                sd["strips"] = sum.nStrips;
+                sd["strips_stall_cell"] = sum.nStallCell;
+                sd["strips_le_stall"] = sum.nLEStall;
+                sd["strips_cl_margin"] = sum.nStallMargin;
+                sd["strips_any"] = sum.nAny;
+                sd["strips_clamped"] = sum.nClamped;
+                sd["area_fraction_stall_cell"] = ctx.num(sum.fracStallCell, "stall cell area fraction");
+                sd["area_fraction_le_stall"] = ctx.num(sum.fracLEStall, "LE stall area fraction");
+                sd["area_fraction_cl_margin"] = ctx.num(sum.fracStallMargin, "Cl margin area fraction");
+                sd["area_fraction_any"] = ctx.num(sum.fracAny, "any stall flag area fraction");
+                if(sum.firstStrip>=0)
+                {
+                    QJsonObject first;
+                    first["wing"] = sum.firstWing;
+                    first["strip"] = sum.firstStrip;
+                    first["y_m"] = ctx.num(sum.firstY_m, "first stalling strip y");
+                    first["flags"] = sum.firstFlags;
+                    sd["first_strip"] = first;
+                }
+            }
+            o["stall_diagnostics"] = sd;
         }
         bool bOut = pOpp->isOut();
         o["outside_foil_polar_range"] = bOut;

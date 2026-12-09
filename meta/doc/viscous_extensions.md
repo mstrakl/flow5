@@ -34,14 +34,14 @@ extensions were used: keep the CLI JSON output, or note the settings, with the r
 The extensions add per-strip results to the span distributions of the operating points (`SpanDistribs::m_Ext`,
 `StripExt` in `flow5-lib/api/viscext.h`): local sweep (deg), Reynolds number normal to the quarter-chord line,
 2D lift slope dCl/dalpha (1/deg), leading edge suction parameter LESP, tail dynamic pressure ratio eta_t, and a
-bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected, 16 BL captured).
+bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected, 16 BL captured, 32 small Cl margin).
 
 - They are **run-time only, not saved** with the operating points: a reloaded project has none.
 - GUI: span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*, *2D dCl/dalpha (1/deg)*,
-  *LESP*, *Tail dyn. pressure ratio eta_t*; the curves are empty when no extension computed them.
+  *LESP*, *Tail dyn. pressure ratio eta_t*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)*; the curves are empty when no extension computed them.
 - CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
   variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
-  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `eta_t`, `flags`.
+  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `flags`.
   The extension columns are empty cells when not computed. `converged` is `SpanDistribs::m_bConverged` as upstream
   sets it: meaningful for on-the-fly XFoil polars only; with interpolated foil polars it stays 0 for every strip.
 
@@ -208,7 +208,38 @@ So the static margin is not changed by this option yet.
 
 ## 6 Stall diagnostics
 
-Planned.
+Output-only indicators per strip, from the strip results of a viscous analysis. With `diag=1` the forces and moments
+are bit-identical to `diag=0` (checked by a test). Computed after the viscous lookup in `PlaneTask::computeStallDiagnostics`
+(`flow5-lib/objects3d/analysis3d/stalldiag.cpp`), for the interpolated polars and for XFoil on the fly.
+
+Effective angle: alpha_eff = alpha_0L + Cl/(2 pi) - virtual twist, in degrees from the chord line, the one the viscous
+lookup uses (`computeViscousDrag`, alpha branch), with the strip's 3D Cl.
+
+| Quantity | Definition | Flag |
+|---|---|---|
+| `dclda2d` (1/deg) | dCl/dalpha of the 2D polar mesh at (strip Re, alpha_eff): central difference, step 0.5 deg, foil A/B blended with tau. At the edge of the polar's alpha range: one-sided difference, flag Clamped; beyond the range: 0, Clamped | StallCell (2) if < 0 (Spalart 2014, AIAA J. 52(8): the uniform spanwise solution is unstable where the section slope is negative) |
+| `lesp` | thin airfoil A0 = alpha_eff(rad) - (1/pi) int_0^pi (dz/dx)(theta) dtheta, x = c/2 (1 - cos theta), camber line of the foil (A/B blended with tau) | LEStall (4) if abs(LESP) > `lesp_crit` (Ramesh et al., JFM 751, 2014) |
+| `cl_margin` | Clmax_2D(Re) - Cl_strip; Clmax = max Cl of each polar, linear in Re between the two polars enclosing Re (first/last polar outside), A/B blended | StallMargin (32) if < 0.1 |
+| flags | bit 1 Clamped: viscous lookup clamped at the strip (Re or alpha outside the mesh, or Cl unavailable) or the slope difference one-sided | |
+
+Per operating point summary: strips and strip-area fractions with StallCell / LEStall / StallMargin, clamped strips, and
+the flagged strip with the lowest |y| ("first to stall"). It is written to the task log and, in the CLI, to the
+`"stall_diagnostics"` entry of each point of the `run-polar` JSON (only with `diag=1`).
+
+GUI: *Analysis > Viscous extensions > Stall diagnostics* (check box and critical LESP); span graph variables
+*2D dCl/dalpha (1/deg)*, *LESP*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)* (flags as an integer).
+
+ASSUMPTIONs: LESP_crit 0.2 is case specific (Ramesh et al.: SD7003, Re 20k); the Cl margin threshold 0.1 and the 0.5 deg
+step are engineering choices (named constants in `stalldiag.h`). A0 uses the unflapped base camber line of the foil
+(flap deflection ignored) and alpha_eff from the thin-airfoil relation, so LESP is approximate for thick or strongly swept
+sections. The camber slope is piecewise constant (foil mid line points).
+
+Limitations: LLT is not covered (LLT stations are not the strips; the CLI refuses LLT). With XFoil on the fly, dCl/dalpha and
+the Cl margin are computed only if polars of the foils exist in the polar mesh, otherwise the log says so and they stay zero.
+The hysteresis sweep is not part of this item. The flags are in the span graph and CSV only, not coloured in the 3D view.
+
+Validation: unit tests of the A0 integral (flat plate, z = h x^2, symmetric parabola, NACA 2412 mean line against the
+analytic 0.00449 rad), of the slope and Clmax on a synthetic polar mesh, and of force identity with `diag` on and off.
 
 ## 8 Propeller slipstream
 

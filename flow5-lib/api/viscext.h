@@ -109,7 +109,8 @@ struct FL5LIB_EXPORT StripExt
             StallCell      = 2,  /**< the strip is part of a stall cell */
             LEStall        = 4,  /**< the leading edge suction parameter exceeds the critical value */
             SweepCorrected = 8,  /**< the sweep correction was applied */
-            BLCaptured     = 16  /**< boundary layer data was captured for the strip */
+            BLCaptured     = 16, /**< boundary layer data was captured for the strip */
+            StallMargin    = 32  /**< the strip's Cl is within StallDiag::s_ClMarginThreshold of the local 2D Clmax */
         };
 
     public:
@@ -128,6 +129,7 @@ struct FL5LIB_EXPORT StripExt
         std::vector<double> m_dClda2D;      /**< local slope of the 2D polar dCl/dalpha, in 1/degree */
         std::vector<double> m_LESP;         /**< leading edge suction parameter, dimensionless */
         std::vector<double> m_EtaT;         /**< tail dynamic pressure ratio q_local/q_inf, dimensionless; set on the elevator strips (and to 1 elsewhere) by the tail wake option */
+        std::vector<double> m_ClMargin;     /**< Clmax_2D(Re) - Cl_strip, dimensionless; Clmax from the polar mesh at the strip's Re */
         std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
 
         // item 5: pressure force of the strip, kept to scale it by eta_t (filled by panel3/panel4ComputeStrips when sized)

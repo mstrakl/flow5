@@ -49,7 +49,9 @@
 #include <api/planexfl.h>
 #include <api/tailwake.h>
 #include <api/wingxfl.h>
+#include <api/constants.h>
 #include <api/polar.h>
+#include <api/stalldiag.h>
 #include <api/viscext.h>
 #include <api/sweepcorrection.h>
 #include <api/surface.h>
@@ -500,6 +502,9 @@ class TestFlow5Lib : public QObject
         void foilPolarXmlRoundTrip();
         void foilPolarXmlRefusals();
         void viscExtDefaultsAreOff();
+        void stallDiagCamberIntegral();
+        void stallDiagLespAndSlopes();
+        void stallDiagDoesNotChangeTheForces();
         void viscExtKeyValuesRoundTrip();
         void viscExtParsesEachKey_data();
         void viscExtParsesEachKey();
@@ -1021,6 +1026,139 @@ void TestFlow5Lib::viscExtDefaultsAreOff()
     QVERIFY(!task.viscExt().anyActive());
     LLTTask llt;
     QVERIFY(!llt.viscExt().anyActive());
+}
+
+
+namespace
+{
+    double slopeZero(double) {return 0.0;}                       // flat plate
+    double slopeLinear(double x) {return 2.0*0.04*x;}            // z = 0.04 x^2: dz/dx = 0.08 x
+    double slopeParabola(double x) {return 4.0*0.05*(1.0-2.0*x);} // z = 4 h x (1-x), h = 0.05: symmetric camber line
+
+    /** synthetic foil polars: Cl = 0.11 (alpha+2) up to 10 deg, then falls with -0.15/deg; alpha from -10 to 16 deg, 1 deg steps */
+    constexpr double SYN_SLOPE_PER_DEG = 0.11;
+    constexpr double SYN_ALPHA_STALL_DEG = 10.0;
+    constexpr double SYN_POSTSTALL_SLOPE_PER_DEG = -0.15;
+
+    void makeSyntheticPolars(std::string const &foilName)
+    {
+        for(double Re : {50000.0, 500000.0})
+        {
+            Polar *pPolar = new Polar;
+            pPolar->setType(xfl::T1POLAR);
+            pPolar->setFoilName(foilName);
+            pPolar->setName("Synthetic " + std::to_string(int(Re)));
+            pPolar->setReynolds(Re);
+            for(double a=-10.0; a<=16.0; a+=1.0)
+            {
+                double cl = SYN_SLOPE_PER_DEG*(std::min(a, SYN_ALPHA_STALL_DEG)+2.0);
+                if(a>SYN_ALPHA_STALL_DEG) cl += SYN_POSTSTALL_SLOPE_PER_DEG*(a-SYN_ALPHA_STALL_DEG);
+                double cd = 0.01 + 0.0005*a*a;
+                pPolar->addPoint(a, cd, cd, cl, -0.05, 0, 0, Re, 0.3, 0, 0.5, 0.7, 1, 1, 1, 1);
+            }
+            Objects2d::appendPolar(pPolar);
+        }
+    }
+
+    struct Forces {double CL, CD, Cm;};
+
+    std::vector<Forces> runViscous(bool bDiag, std::string &log)
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Visc plane");
+        makeSyntheticPolars("NACA 2412");
+        makeSyntheticPolars("NACA 0009");
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "Visc T1");
+        pPolar->setVelocity(10.0); // m/s
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(false);
+
+        ViscExtOptions opts;
+        opts.m_bStallDiagnostics = bDiag;
+        PlaneTask task;
+        task.setKeepOpps(true);
+        task.setViscExt(opts);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList({2.0, 8.0, 14.0});
+        task.run();
+        while(!task.m_QueueVPW.empty()) {log += task.m_QueueVPW.front().message(); task.m_QueueVPW.pop();}
+
+        std::vector<Forces> f;
+        for(int i=0; i<pPolar->dataSize(); i++) f.push_back({pPolar->m_AF.at(i).CL(), pPolar->m_AF.at(i).CD(), pPolar->m_AF.at(i).Cm()});
+        globals::deleteObjects();
+        return f;
+    }
+}
+
+
+void TestFlow5Lib::stallDiagCamberIntegral()
+{
+    // flat plate: A0 = alpha
+    QCOMPARE(StallDiag::camberIntegral_rad(&slopeZero), 0.0);
+    QVERIFY(fabs(StallDiag::lesp(nullptr, nullptr, 0.3, 5.0) - 5.0*PI/180.0) < 1.e-12);
+
+    // z = h x^2 on a unit chord: (1/pi) int h (1-cos theta) dtheta = h; the integrand of 0.04 x^2 is 0.08 x -> 0.04
+    QVERIFY2(fabs(StallDiag::camberIntegral_rad(&slopeLinear) - 0.04) < 1.e-6, "z = 0.04 x^2");
+
+    // symmetric parabolic camber line: dz/dx = 4h cos(theta) integrates to 0, so A0 = alpha
+    QVERIFY2(fabs(StallDiag::camberIntegral_rad(&slopeParabola)) < 1.e-9, "parabolic camber line");
+
+    // a Foil: NACA 0009 has no camber (A0 = alpha); NACA 2412 has a camber line
+    PlaneXfl *pPlane = fixture::makePlane("Camber plane");
+    Foil const *pSym = Objects2d::foil("NACA 0009");
+    Foil const *pCamb = Objects2d::foil("NACA 2412");
+    QVERIFY(pSym && pCamb);
+    QVERIFY2(fabs(StallDiag::camberIntegral_rad(pSym)) < 1.e-3, "NACA 0009 camber integral");
+    double I = StallDiag::camberIntegral_rad(pCamb);
+    // analytic value of the NACA 4-digit mean line (m=0.02, p=0.4), integrated numerically: 0.004493 rad; the foil is a 100-panel approximation
+    QVERIFY2(fabs(I-0.004493)<3.e-4, qPrintable(QString::number(I)));
+    Q_UNUSED(pPlane);
+}
+
+
+void TestFlow5Lib::stallDiagLespAndSlopes()
+{
+    PlaneXfl *pPlane = fixture::makePlane("Slope plane");
+    makeSyntheticPolars("NACA 2412");
+    Foil const *pFoil = Objects2d::foil("NACA 2412");
+    bool bClamped(false), bValid(false), bOutRe(false);
+
+    // linear part, Re inside the mesh
+    double s = StallDiag::clAlphaSlope2D(pFoil, pFoil, 200000.0, 4.0, 0.5, bClamped, bValid);
+    QVERIFY(bValid && !bClamped);
+    QVERIFY2(fabs(s-SYN_SLOPE_PER_DEG)<1.e-9, qPrintable(QString::number(s)));
+    // post stall: negative slope
+    s = StallDiag::clAlphaSlope2D(pFoil, pFoil, 200000.0, 13.0, 0.5, bClamped, bValid);
+    QVERIFY(!bClamped);
+    QVERIFY2(fabs(s-SYN_POSTSTALL_SLOPE_PER_DEG)<1.e-9, qPrintable(QString::number(s)));
+    // at the upper edge of the alpha range: one-sided difference, flagged
+    s = StallDiag::clAlphaSlope2D(pFoil, pFoil, 200000.0, 15.8, 0.5, bClamped, bValid);
+    QVERIFY(bClamped);
+    QVERIFY2(fabs(s-SYN_POSTSTALL_SLOPE_PER_DEG)<1.e-9, qPrintable(QString::number(s)));
+    // Re outside the mesh
+    StallDiag::clAlphaSlope2D(pFoil, pFoil, 1.0e7, 4.0, 0.5, bClamped, bValid);
+    QVERIFY(bClamped);
+    // Clmax of the synthetic polar: 0.11*12 = 1.32 at 10 deg
+    double clmax = StallDiag::clMax2D(pFoil, pFoil, 200000.0, 0.5, bOutRe, bValid);
+    QVERIFY(bValid && !bOutRe);
+    QVERIFY2(fabs(clmax-SYN_SLOPE_PER_DEG*(SYN_ALPHA_STALL_DEG+2.0))<1.e-9, qPrintable(QString::number(clmax)));
+    Q_UNUSED(pPlane);
+}
+
+
+void TestFlow5Lib::stallDiagDoesNotChangeTheForces()
+{
+    std::string logOff, logOn;
+    std::vector<Forces> off = runViscous(false, logOff);
+    std::vector<Forces> on  = runViscous(true,  logOn);
+    QCOMPARE(int(off.size()), 3);
+    QCOMPARE(on.size(), off.size());
+    for(size_t i=0; i<off.size(); i++)
+    {
+        // bit-identical: the diagnostics are output only
+        QVERIFY2(memcmp(&off[i], &on[i], sizeof(Forces))==0, qPrintable(QString("point %1").arg(i)));
+    }
+    QVERIFY(logOff.find("Stall diagnostics")==std::string::npos);
+    QVERIFY2(logOn.find("Stall diagnostics")!=std::string::npos, "no stall diagnostics summary in the task log");
 }
 
 

@@ -61,6 +61,7 @@
 #include <polar.h>
 #include <stabderivatives.h>
 #include <tailwake.h>
+#include <stalldiag.h>
 #include <units.h>
 #include <utils.h>
 #include <wingxfl.h>
@@ -1432,6 +1433,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
                 std::string logmsg;
 
                 bool bViscOK = true;
+                if(m_ViscExt.m_bStallDiagnostics) StallDiag::prepare(m_SpanDistFF[iw]);
 
                 if(m_pPlPolar->isViscInterpolated())
                 {
@@ -1469,10 +1471,23 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
                     m_bError = true;
                     return nullptr; // no point in calculating the rest
                 }
+                if(m_ViscExt.m_bStallDiagnostics)
+                {
+                    // output only: the strip results are read, the forces below are computed as without the diagnostics
+                    std::string diaglog;
+                    computeStallDiagnostics(pWing, iStation, m_SpanDistFF[iw], diaglog);
+                    if(!diaglog.empty()) traceStdLog(diaglog);
+                }
                 pWing->computeViscousForces(m_pPlPolar, alpha, beta, m_SpanDistFF[iw], m_PartAF[iw]);
                 m_AF.addProfileDrag(m_PartAF.at(iw).profileDrag());           //N/q
                 m_AF.addMv(m_PartAF.at(iw).Mv());                             //N.m/q
             }
+        }
+        if(m_pPlPolar->isViscous() && m_ViscExt.m_bStallDiagnostics)
+        {
+            std::vector<SpanDistribs const*> sds;
+            for(int iw=0; iw<nWings; iw++) sds.push_back(&m_SpanDistFF[iw]);
+            traceStdLog("             " + StallDiag::summaryText(StallDiag::summarize(sds)) + EOLstr);
         }
         traceStdLog("             ...done.\n");
         if(s_bCancel) return nullptr;
@@ -3488,6 +3503,7 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
                 strong += std::format(",  Re = {:9.0f},  tau = {:5.2f}", sd.m_Re.at(m), tau);
                 logg += strong + detail + "\n";
                 bClamped = true;
+                if(m_ViscExt.m_bStallDiagnostics && sd.m_Ext.size()==sd.nStations()) sd.m_Ext.setFlag(m, StripExt::Clamped); // per-strip flag, set after StallDiag::prepare
                 sd.m_bConverged[m] = false;
 
                 nClampedStrips++;
@@ -3716,6 +3732,77 @@ bool PlaneTask::computeSectionDragOTF(XFoilTask *pTask) const
     }
 
     return true;
+}
+
+
+/**
+ * Stall diagnostics of the strips of a wing, after the viscous lookup. Output only, writes SpanResFF.m_Ext.
+ * Alpha_eff = alpha_0L + Cl/(2 pi) - virtual twist, the effective angle of the viscous alpha lookup of computeViscousDrag,
+ * in degrees from the chord line. Prepared by StallDiag::prepare. The 2D quantities need the polar mesh: with
+ * XFoil on the fly and no polars for the foils, dCl/dalpha and the Cl margin are not computed (reported in the log).
+ */
+void PlaneTask::computeStallDiagnostics(WingXfl const *pWing, int iStation0, SpanDistribs &SpanResFF, std::string &logmsg) const
+{
+    SpanDistribs &sd = SpanResFF;
+    if(sd.m_Ext.size()!=sd.nStations()) return;
+
+    int nNoMesh = 0;
+    int nNonFinite = 0;
+    int m = 0;
+    for(int j=0; j<pWing->nSurfaces(); j++)
+    {
+        Surface const &surf = pWing->surfaceAt(j);
+        for(int k=0; k<surf.NYPanels(); k++)
+        {
+            double tau = 0.0;
+            Vector3d PtC4;
+            surf.getC4(k, PtC4, tau);
+            tau = std::clamp(tau, 0.0, 1.0);
+
+            double Re = sd.m_Re.at(m);
+            double alpha0_deg = Objects2d::getZeroLiftAngle(surf.foilA(), surf.foilB(), Re, tau);
+            // same convention as computeViscousDrag (alpha branch)
+            double aoaEff_deg = alpha0_deg + (sd.m_Cl.at(m)/2.0/PI)*180.0/PI - m_gamma.at(iStation0+m);
+
+            // 1. leading edge suction parameter
+            double lesp = StallDiag::lesp(surf.foilA(), surf.foilB(), tau, aoaEff_deg);
+            // 2. 2D lift slope and Clmax
+            bool bClamped(false), bValid(false), bOutRe(false), bValidMax(false);
+            double slope = StallDiag::clAlphaSlope2D(surf.foilA(), surf.foilB(), Re, aoaEff_deg, tau, bClamped, bValid);
+            double clmax = StallDiag::clMax2D(surf.foilA(), surf.foilB(), Re, tau, bOutRe, bValidMax);
+            double margin = clmax - sd.m_Cl.at(m);
+
+            if(!std::isfinite(lesp) || !std::isfinite(slope) || !std::isfinite(margin))
+            {
+                nNonFinite++;
+                m++;
+                continue; // zero values, no flags
+            }
+
+            sd.m_Ext.m_LESP[m] = lesp;
+            if(fabs(lesp)>m_ViscExt.m_LESPCrit) sd.m_Ext.setFlag(m, StripExt::LEStall);
+
+            if(bValid)
+            {
+                sd.m_Ext.m_dClda2D[m] = slope;
+                if(slope<0.0) sd.m_Ext.setFlag(m, StripExt::StallCell);   // Spalart 2014, AIAA J. 52(8)
+                if(bClamped)  sd.m_Ext.setFlag(m, StripExt::Clamped);
+            }
+            else nNoMesh++;
+
+            if(bValidMax)
+            {
+                sd.m_Ext.m_ClMargin[m] = margin;
+                if(margin<StallDiag::s_ClMarginThreshold) sd.m_Ext.setFlag(m, StripExt::StallMargin);
+            }
+            m++;
+        }
+    }
+
+    if(nNoMesh>0)
+        logmsg += std::format("                Stall diagnostics: no 2D polar mesh for {:d} strips of '{}': dCl/dalpha and Cl margin not computed there\n", nNoMesh, pWing->name());
+    if(nNonFinite>0)
+        logmsg += std::format("                Stall diagnostics: {:d} strips of '{}' had NaN or infinite values: left at zero, not flagged\n", nNonFinite, pWing->name());
 }
 
 

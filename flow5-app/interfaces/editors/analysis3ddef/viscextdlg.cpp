@@ -117,8 +117,9 @@ void ViscExtDlg::setupLayout()
         QGroupBox *pDiagBox = new QGroupBox(tr("Stall diagnostics"));
         {
             QFormLayout *pLayout = new QFormLayout;
-            m_pchStallDiag = new QCheckBox(tr("Flag stall cells, leading edge stall and clamped strips"));
-            m_pchStallDiag->setToolTip(tr("<p>Adds per-strip diagnostics; does not change the results.</p>") + offNote);
+            m_pchStallDiag = new QCheckBox(tr("Flag stall cells, leading edge stall, small Cl margin and clamped strips"));
+            m_pchStallDiag->setToolTip(tr("<p>Adds per-strip diagnostics (2D dCl/dalpha, LESP, Cl margin to the 2D Clmax, flags) to the span graphs; "
+                                          "does not change the results. Needs viscous analyses with interpolated polars for the 2D quantities.</p>") + offNote);
             m_pdsbLESPCrit = new QDoubleSpinBox;
             m_pdsbLESPCrit->setDecimals(LESP_CRIT_DECIMALS);
             m_pdsbLESPCrit->setRange(LESP_CRIT_MIN, LESP_CRIT_MAX);

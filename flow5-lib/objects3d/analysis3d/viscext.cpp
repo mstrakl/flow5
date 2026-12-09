@@ -164,6 +164,7 @@ void StripExt::resize(int n)
     m_ReNormal.assign(n, 0.0);
     m_dClda2D.assign(n, 0.0);
     m_LESP.assign(n, 0.0);
+    m_ClMargin.assign(n, 0.0);
     m_EtaT.assign(n, 0.0);
     m_Flags.assign(n, 0);
     m_PanelForce.assign(n, Vector3d());
@@ -178,6 +179,7 @@ void StripExt::clear()
     m_ReNormal.clear();
     m_dClda2D.clear();
     m_LESP.clear();
+    m_ClMargin.clear();
     m_EtaT.clear();
     m_Flags.clear();
     m_PanelForce.clear();

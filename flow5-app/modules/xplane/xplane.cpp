@@ -1224,16 +1224,27 @@ void XPlane::fillWOppCurve(PlanePolar const*pWPolar, PlaneOpp const *pPOpp, int 
         case 22:  // 2D dCl/dalpha, 1/deg
         case 23:  // LESP
         case 24:  // Tail dynamic pressure ratio
+        case 25:  // Cl margin to the local 2D Clmax
         {
             std::vector<double> const &ext = iVar==20 ? SD.m_Ext.m_Sweep_deg
                                            : iVar==21 ? SD.m_Ext.m_ReNormal
                                            : iVar==22 ? SD.m_Ext.m_dClda2D
                                            : iVar==23 ? SD.m_Ext.m_LESP
+                                           : iVar==25 ? SD.m_Ext.m_ClMargin
                                            :            SD.m_Ext.m_EtaT;
             if(int(ext.size())!=nstation) break;
             for (int i=0; i<nstation; i++)
             {
                 pCurve->appendPoint(SD.m_StripPos.at(i)*Units::mtoUnit(), ext.at(i));
+            }
+            break;
+        }
+        case 26:  // Stall diagnostics flags, StripExt::StripFlag bitmask as an integer
+        {
+            if(SD.m_Ext.size()!=nstation) break;
+            for (int i=0; i<nstation; i++)
+            {
+                pCurve->appendPoint(SD.m_StripPos.at(i)*Units::mtoUnit(), double(SD.m_Ext.m_Flags.at(i)));
             }
             break;
         }
