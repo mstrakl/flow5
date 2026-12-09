@@ -12,7 +12,7 @@ rc=${PIPESTATUS[0]}
 
 if [[ $rc != 0 ]]; then
     enc() { sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}'; }
-    errors="$(grep -E ':[0-9]+(:[0-9]+)?: (fatal )?error|error:|undefined reference|No such file|cannot find|\*\*\*' "$log" | head -30)"
+    errors="$(grep -E ':[0-9]+(:[0-9]+)?: (fatal )?error|error:|fatal:|undefined reference|No such file|cannot find|\*\*\*' "$log" | head -30)"
     [[ -n "$errors" ]] && echo "::error title=First errors::$(printf '%s\n' "$errors" | cut -c1-400 | enc)"
     echo "::error title=End of log::$(tail -40 "$log" | cut -c1-400 | enc)"
 fi
