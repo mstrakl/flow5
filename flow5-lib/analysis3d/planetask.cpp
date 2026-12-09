@@ -60,6 +60,7 @@
 #include <surface.h>
 #include <polar.h>
 #include <stabderivatives.h>
+#include <tailwake.h>
 #include <units.h>
 #include <utils.h>
 #include <wingxfl.h>
@@ -1356,6 +1357,10 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
         {
             WingXfl *pWing = pPlaneXfl->wing(iw);
 
+            // tail wake option: keep the strip forces of the elevator, to scale them by eta_t
+            if(m_ViscExt.m_bTailWake && m_ViscExt.m_bTailWakeApply && pWing->isElevator())
+                m_SpanDistFF[iw].m_Ext.resize(pWing->nStations());
+
             //Compute aero forces and span distributions
             if(m_pPlPolar->isQuadMethod())
             {
@@ -1455,6 +1460,18 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
         }
         traceStdLog("             ...done.\n");
         if(s_bCancel) return nullptr;
+
+        if(m_ViscExt.m_bTailWake)
+        {
+            // viscous wake of the main wing at the tail: eta_t (output), and applied to the tail's forces if requested
+            std::string wakelog;
+            bool bWakeOK = tailwake::compute(*pPlaneXfl, alpha, beta, QInf, m_SpanDistFF, wakelog);
+            if(bWakeOK && m_ViscExt.m_bTailWakeApply)
+                bWakeOK = tailwake::apply(*pPlaneXfl, alpha, beta, bInGeomAxes, m_pPlPolar->isType6(), m_pPlPolar->CoG(),
+                                          m_SpanDistFF, m_AF, m_PartAF, Force, Mi, wakelog);
+            if(!bWakeOK) m_bWarning = true;
+            traceStdLog("          " + wakelog);
+        }
 
         // add fuse contribution to Centre of Pressure position, to pressure moments and to viscous properties
         if(m_pPlane->hasFuse())

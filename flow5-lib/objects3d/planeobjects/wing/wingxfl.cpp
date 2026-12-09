@@ -1825,8 +1825,9 @@ void WingXfl::panel4ComputeStrips(std::vector<Panel4> const &panel4list, PlanePo
 
     // Define the wind axis
     Vector3d WindDirection = objects::windDirection(alpha, beta);
-//    Vector3d WindNormal    = objects::windNormal(alpha, beta);
+    Vector3d WindNormal    = objects::windNormal(alpha, beta);
     Vector3d WindSide      = objects::windSide(alpha, beta);
+    bool const bKeepStripForces = int(SpanResSum.m_Ext.m_PanelForce.size())==m_NStation; // tail wake option: see StripExt
 
     // Calculate the Reynolds number on each strip
     SpanResSum.m_Re.clear();
@@ -1855,6 +1856,7 @@ void WingXfl::panel4ComputeStrips(std::vector<Panel4> const &panel4list, PlanePo
             //initialize strip forces and moments
             stripforce.set(0.0,0.0,0.0);
             stripmoment.set(0.0,0.0,0.0);
+            Vector3d stripM0;
 
             CPStrip = 0.0;
 
@@ -1904,6 +1906,7 @@ void WingXfl::panel4ComputeStrips(std::vector<Panel4> const &panel4list, PlanePo
                 SpanResSum.m_CmC4[iStrip]  += panelmoment.dot(WindSide);          // N.m/q
 
                 stripmoment += LeverArmPanelCoG * PanelForce;                       // N.m/q
+                stripM0 += ForcePt * PanelForce.dot(WindNormal);                    // N.m/q
                 CPStrip += ForcePt.x * NForce;                                      // N.m
                 if(surf.hasTEFlap())
                 {
@@ -1925,6 +1928,13 @@ void WingXfl::panel4ComputeStrips(std::vector<Panel4> const &panel4list, PlanePo
 
             SpanResSum.m_CmC4[iStrip] *= 1.0 /SpanResSum.m_Chord.at(iStrip)/SpanResSum.m_StripArea.at(iStrip);
             SpanResSum.m_CmPressure[iStrip] = stripmoment.dot(WindSide)/SpanResSum.m_Chord.at(iStrip)/SpanResSum.m_StripArea.at(iStrip);
+
+            if(bKeepStripForces)
+            {
+                SpanResSum.m_Ext.m_PanelForce[iStrip]  = stripforce;
+                SpanResSum.m_Ext.m_PanelMoment[iStrip] = stripmoment;
+                SpanResSum.m_Ext.m_PanelM0[iStrip]     = stripM0;
+            }
 
             // strip sum results
 /*            double wdforce = stripforce.dot(WindDirection);
@@ -1961,8 +1971,9 @@ void WingXfl::panel3ComputeStrips(std::vector<Panel3> const &panel3list, PlanePo
 
     // Define the wind axes
 //    Vector3d WindDirection = objects::windDirection(alpha, beta);
-//    Vector3d WindNormal    = objects::windNormal(alpha, beta);
+    Vector3d WindNormal    = objects::windNormal(alpha, beta);
     Vector3d WindSide      = objects::windSide(alpha, beta);
+    bool const bKeepStripForces = int(SpanResSum.m_Ext.m_PanelForce.size())==m_NStation; // tail wake option: see StripExt
 
     // Calculate the Reynolds number on each strip
     SpanResSum.m_Re.clear();
@@ -1994,6 +2005,7 @@ void WingXfl::panel3ComputeStrips(std::vector<Panel3> const &panel3list, PlanePo
                 //initialize
                 StripForce.set(0.0,0.0,0.0);
                 stripmoment.set(0.0,0.0,0.0);
+                Vector3d stripM0;
 
                 SpanResSum.m_CmC4[iStrip] = 0.0;
                 CPStrip        = 0.0;
@@ -2022,6 +2034,7 @@ void WingXfl::panel3ComputeStrips(std::vector<Panel3> const &panel3list, PlanePo
 
                     leverArmPanelCoG = ForcePt - CoG;                                   // m
                     stripmoment += leverArmPanelCoG * PanelForce;                       // N.m/q
+                    stripM0 += ForcePt * PanelForce.dot(WindNormal);                    // N.m/q
 
                     CPStrip   += ForcePt.x * NForce;
 
@@ -2048,6 +2061,13 @@ void WingXfl::panel3ComputeStrips(std::vector<Panel3> const &panel3list, PlanePo
 
                 SpanResSum.m_CmC4[iStrip] *= 1.0  /SpanResSum.m_Chord.at(iStrip)/SpanResSum.m_StripArea.at(iStrip);
                 SpanResSum.m_CmPressure[iStrip] = stripmoment.dot(WindSide)/SpanResSum.m_Chord.at(iStrip)/SpanResSum.m_StripArea.at(iStrip);
+
+                if(bKeepStripForces)
+                {
+                    SpanResSum.m_Ext.m_PanelForce[iStrip]  = StripForce;
+                    SpanResSum.m_Ext.m_PanelMoment[iStrip] = stripmoment;
+                    SpanResSum.m_Ext.m_PanelM0[iStrip]     = stripM0;
+                }
 
                 // strip sum results
 //                double wdforce = StripForce.dot(WindDirection);                          // Newtons/q

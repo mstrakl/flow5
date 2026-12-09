@@ -62,6 +62,8 @@
 #include <api/trimesh.h>
 #include <api/vector3d.h>
 #include <api/viscext.h>
+#include <api/tailwake.h>
+#include <numeric>
 #include <api/wingxfl.h>
 
 #include "cli_common.h"
@@ -534,6 +536,27 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         }
 
         QList<Column> cols = oppColumns(*pOpp, *pPolar);
+        if(viscExt.m_bTailWake)
+        {
+            // tail dynamic pressure ratio eta_t: strip-area weighted mean over the elevator strips (NaN, reported as null, if not computed)
+            double etaT = std::nan("");
+            PlaneXfl const *pXfl = dynamic_cast<PlaneXfl const*>(pPlane);
+            if(pXfl)
+            {
+                double areaSum = 0.0, etaSum = 0.0;
+                for(int iw=0; iw<pXfl->nWings() && iw<pOpp->nWOpps(); iw++)
+                {
+                    SpanDistribs const &sd = pOpp->WOpp(iw).m_SpanDistrib;
+                    double e = tailwake::meanTailEta(*pXfl->wingAt(iw), sd);
+                    if(!std::isfinite(e)) continue;
+                    double a = std::accumulate(sd.m_StripArea.begin(), sd.m_StripArea.end(), 0.0);
+                    areaSum += a;
+                    etaSum  += a*e;
+                }
+                if(areaSum>0.0) etaT = etaSum/areaSum;
+            }
+            cols.append({"eta_t", etaT});
+        }
         QJsonObject o;
         QStringList row;
         for(Column const &c : cols)

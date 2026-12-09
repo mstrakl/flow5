@@ -19,6 +19,7 @@ add_library(flow5-lib SHARED
     analysis3d/p4analysis.cpp
     analysis3d/panelanalysis.cpp
     analysis3d/planetask.cpp
+    analysis3d/tailwake.cpp
     analysis3d/task3d.cpp
     api/aeroforces.h
     api/analysisrange.h
@@ -138,6 +139,7 @@ add_library(flow5-lib SHARED
     api/stream2d.h
     api/surface.h
     api/t8opp.h
+    api/tailwake.h
     api/task3d.h
     api/testpanels.h
     api/triangle2d.h
@@ -393,6 +395,7 @@ api/stabderivatives.h;\
 api/stream2d.h;\
 api/surface.h;\
 api/t8opp.h;\
+api/tailwake.h;\
 api/task3d.h;\
 api/testpanels.h;\
 api/triangle2d.h;\

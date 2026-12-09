@@ -120,6 +120,7 @@ HEADERS += \
     api/stream2d.h \
     api/surface.h \
     api/t8opp.h \
+    api/tailwake.h \
     api/task3d.h \
     api/testpanels.h \
     api/triangle2d.h \
@@ -151,6 +152,7 @@ SOURCES += \
     analysis3d/p4analysis.cpp \
     analysis3d/panelanalysis.cpp \
     analysis3d/planetask.cpp \
+    analysis3d/tailwake.cpp \
     analysis3d/task3d.cpp \
     api/api.cpp \
     geom/geom2d/node2d.cpp \

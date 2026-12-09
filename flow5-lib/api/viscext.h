@@ -39,6 +39,7 @@
 #include <vector>
 
 #include <fl5lib_global.h>
+#include <vector3d.h>
 
 
 struct FL5LIB_EXPORT ViscExtOptions
@@ -126,6 +127,11 @@ struct FL5LIB_EXPORT StripExt
         std::vector<double> m_ReNormal;     /**< Reynolds number normal to the quarter-chord line, dimensionless */
         std::vector<double> m_dClda2D;      /**< local slope of the 2D polar dCl/dalpha, in 1/degree */
         std::vector<double> m_LESP;         /**< leading edge suction parameter, dimensionless */
-        std::vector<double> m_EtaT;         /**< tail dynamic pressure ratio q_local/q_inf, dimensionless; not computed yet */
+        std::vector<double> m_EtaT;         /**< tail dynamic pressure ratio q_local/q_inf, dimensionless; set on the elevator strips (and to 1 elsewhere) by the tail wake option */
         std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
+
+        // item 5: pressure force of the strip, kept to scale it by eta_t (filled by panel3/panel4ComputeStrips when sized)
+        std::vector<Vector3d> m_PanelForce;  /**< force of the panel pressures on the strip, in N/q and in body axes */
+        std::vector<Vector3d> m_PanelMoment; /**< moment of m_PanelForce about the polar's CoG, in N.m/q and in body axes */
+        std::vector<Vector3d> m_PanelM0;     /**< sum of (force point) x (panel force . wind normal), in N.m/q: the strip's part of AeroForces::M0 */
 };

@@ -47,6 +47,8 @@
 #include <api/planepolar.h>
 #include <api/planetask.h>
 #include <api/planexfl.h>
+#include <api/tailwake.h>
+#include <api/wingxfl.h>
 #include <api/polar.h>
 #include <api/viscext.h>
 #include <api/xmlplanepolarreader.h>
@@ -500,6 +502,9 @@ class TestFlow5Lib : public QObject
         void viscExtTaskCopiesTheDefaultAtConstruction();
         void viscExtOffLeavesStripResultsEmpty();
         void stripExtResizeAndFlags();
+        void tailWakeModel();
+        void tailWakeOffAndOutputOnlyLeaveResultsUnchanged();
+        void tailWakeApplyChangesTheTailMoment();
 };
 
 
@@ -1152,6 +1157,146 @@ void TestFlow5Lib::viscExtOffLeavesStripResultsEmpty()
     SpanDistribs copy = sd;
     QCOMPARE(copy.m_Ext.size(), 4);
     QCOMPARE(copy.m_Ext.m_LESP.at(2), 0.3);
+}
+
+
+void TestFlow5Lib::tailWakeModel()
+{
+    constexpr double CD = 0.01;          // profile drag coefficient of the strip
+    constexpr double CHORD_M = 0.2;      // m
+    double const theta = tailwake::momentumThickness(CD, CHORD_M);
+    QVERIFY(std::abs(theta-0.001)<1.e-15);   // Cd c / 2
+
+    // the momentum integral of the deficit profile recovers theta_inf, at several distances
+    for(double dx : {0.1, 0.4, 1.0, 3.0})
+    {
+        double sigma = tailwake::wakeSigma(theta, dx);
+        double sum = 0.0;
+        int const N = 20000;
+        double const zmax = 12.0*sigma;
+        double const dz = 2.0*zmax/N;
+        for(int i=0; i<N; i++)
+        {
+            double z = -zmax + (i+0.5)*dz;
+            double ud = tailwake::deficit(theta, dx, z);
+            sum += ud*(1.0-ud)*dz;
+        }
+        QVERIFY2(std::abs(sum-theta)<1.e-4*theta, qPrintable(QString("dx=%1 integral=%2 theta=%3").arg(dx).arg(sum).arg(theta)));
+    }
+
+    // eta = 1 far outside the wake, < 1 on the centreline, recovering monotonically with the distance
+    double const dx0 = 0.5;
+    QVERIFY(std::abs(tailwake::etaFromDeficit(tailwake::deficit(theta, dx0, 20.0*tailwake::wakeSigma(theta, dx0)))-1.0)<1.e-12);
+    double previous = 0.0;
+    for(double dx : {0.1, 0.2, 0.4, 0.8, 1.6, 3.2})
+    {
+        double eta = tailwake::etaFromDeficit(tailwake::deficit(theta, dx, 0.0));
+        QVERIFY(eta<1.0);
+        QVERIFY(eta>previous);           // closer to 1 the farther downstream
+        previous = eta;
+    }
+    // before the trailing edge or without drag: no deficit
+    QVERIFY(tailwake::deficit(theta, -0.1, 0.0)==0.0);
+    QVERIFY(tailwake::deficit(0.0, 1.0, 0.0)==0.0);
+}
+
+
+namespace
+{
+    struct TailWakeRun
+    {
+        std::vector<double> CL, Cm, CD;
+        std::vector<Vector3d> tailMi;    // moment of the elevator's pressure forces, N.m/q
+        std::vector<double> tailEta;
+    };
+
+    TailWakeRun runWithTailWake(ViscExtOptions const &opts, double forcedEta)
+    {
+        ViscExtOptions const saved = PlaneTask::s_ViscExt;
+        PlaneTask::s_ViscExt = opts;
+        tailwake::setForcedEta(forcedEta);
+        PlaneXfl *pPlane = fixture::makePlane("Wake plane");
+        PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        tailwake::setForcedEta(-1.0);
+        PlaneTask::s_ViscExt = saved;
+
+        TailWakeRun r;
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+        {
+            PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+            if(!pPolar->hasPOpp(pPOpp)) continue;
+            AeroForces const &af = pPOpp->aeroForces();
+            r.CL.push_back(af.CL());
+            r.Cm.push_back(af.Cm());
+            r.CD.push_back(af.CD());
+            for(int iw=0; iw<pPOpp->nWOpps(); iw++)
+            {
+                if(!pPlane->wingAt(iw)->isElevator()) continue;
+                r.tailMi.push_back(pPOpp->WOpp(iw).aeroForces().Mi());
+                r.tailEta.push_back(tailwake::meanTailEta(*pPlane->wingAt(iw), pPOpp->WOpp(iw).m_SpanDistrib));
+            }
+        }
+        return r;
+    }
+}
+
+
+void TestFlow5Lib::tailWakeOffAndOutputOnlyLeaveResultsUnchanged()
+{
+    ViscExtOptions off;
+    TailWakeRun a = runWithTailWake(off, -1.0);
+    globals::deleteObjects();
+
+    // output only, with a forced eta: strip eta_t is stored, the forces are bit-identical
+    ViscExtOptions outputOnly;
+    outputOnly.m_bTailWake = true;
+    TailWakeRun b = runWithTailWake(outputOnly, 0.8);
+    QCOMPARE(int(a.CL.size()), int(ALPHAS_DEG.size()));
+    QCOMPARE(int(b.CL.size()), int(ALPHAS_DEG.size()));
+    for(int i=0; i<int(a.CL.size()); i++)
+    {
+        QVERIFY(b.CL.at(i)==a.CL.at(i));
+        QVERIFY(b.Cm.at(i)==a.Cm.at(i));
+        QVERIFY(b.CD.at(i)==a.CD.at(i));
+        QVERIFY(std::isnan(a.tailEta.at(i)));
+        QVERIFY(std::abs(b.tailEta.at(i)-0.8)<1.e-12);
+    }
+}
+
+
+void TestFlow5Lib::tailWakeApplyChangesTheTailMoment()
+{
+    ViscExtOptions off;
+    TailWakeRun base = runWithTailWake(off, -1.0);
+    globals::deleteObjects();
+
+    // eta_t = 0.8 and 0.6 on every elevator strip, applied
+    ViscExtOptions apply;
+    apply.m_bTailWake = true;
+    apply.m_bTailWakeApply = true;
+    TailWakeRun e80 = runWithTailWake(apply, 0.8);
+    globals::deleteObjects();
+    TailWakeRun e60 = runWithTailWake(apply, 0.6);
+
+    for(int i=0; i<int(base.Cm.size()); i++)
+    {
+        // The elevator moment about the CoG: M_y = (r x F)_y = r_z F_x - r_x F_z (body axes, x aft, z up). With the tail behind
+        // the CoG (r_x > 0) a tail with negative lift (F_z < 0) gives M_y > 0 (nose up, Cm > 0): scaling the tail forces by
+        // eta < 1 reduces this, so Cm decreases (the moment of the rest of the plane is unchanged), and for a tail with positive
+        // lift (nose down contribution) Cm increases. In both cases dCm = (eta - 1) * Cm_tail.
+        double const tailMy = base.tailMi.at(i).y;                         // N.m/q, nose up positive
+        QVERIFY(std::abs(tailMy)>1.e-9);
+        double const dCm80 = e80.Cm.at(i) - base.Cm.at(i);
+        double const dCm60 = e60.Cm.at(i) - base.Cm.at(i);
+        QVERIFY2(dCm80*tailMy<0.0, "Cm must move opposite to the tail's own moment when eta < 1");
+        QVERIFY(dCm60*tailMy<0.0);
+        QVERIFY(std::abs(dCm60)>std::abs(dCm80));
+        QVERIFY2(std::abs(dCm60/dCm80-2.0)<0.05, "the change is linear in (eta - 1)");   // 0.4/0.2
+        // the lift of the plane changes by (eta - 1) times the tail lift: opposite in sign to the tail lift, which has the
+        // sign opposite to the tail's moment (tail behind the CoG)
+        double const dCL80 = e80.CL.at(i) - base.CL.at(i);
+        QVERIFY(dCL80*tailMy>0.0);
+    }
 }
 
 
