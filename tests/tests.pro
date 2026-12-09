@@ -3,4 +3,4 @@
 
 TEMPLATE = subdirs
 
-SUBDIRS = lib gui
+SUBDIRS = lib gui cli

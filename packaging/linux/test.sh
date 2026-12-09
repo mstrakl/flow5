@@ -4,7 +4,7 @@
 #
 #   packaging/linux/test.sh [release|debug]
 #
-#   TESTS="lib gui"   which test programs to build and run (default: both). CI uses
+#   TESTS="lib gui cli"  which test programs to build and run (default: all). CI uses
 #                     TESTS=lib: the GUI tests are run locally only.
 #
 # Output: build/<config>/tests/; the exit status is non-zero if a test fails.
@@ -21,11 +21,11 @@ case "$CONFIG" in
     debug)   QCONFIG=(CONFIG+=debug   CONFIG-=release) ;;
 esac
 
-read -ra SUITES <<< "${TESTS:-lib gui}"
+read -ra SUITES <<< "${TESTS:-lib gui cli}"
 for s in "${SUITES[@]}"; do
     case "$s" in
-        lib|gui) ;;
-        *) echo "unknown test program '$s' in TESTS (use lib and/or gui)" >&2; exit 2 ;;
+        lib|gui|cli) ;;
+        *) echo "unknown test program '$s' in TESTS (use lib, gui and/or cli)" >&2; exit 2 ;;
     esac
 done
 
@@ -47,6 +47,7 @@ for s in "${SUITES[@]}"; do
     case "$s" in
         lib) t=lib/tst_flow5lib ;;
         gui) t=gui/tst_gui ;;
+        cli) t=cli/tst_cli ;;
     esac
     echo "=== $t"
     "./$t" || status=1
