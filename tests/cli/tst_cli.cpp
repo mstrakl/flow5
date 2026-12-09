@@ -46,8 +46,11 @@
 #include <api/flow5-io.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
+#include <api/planepolar.h>
 #include <api/planexfl.h>
 #include <api/serialization.h>
+#include <api/xmlplanepolarreader.h>
+#include <api/xmlplanepolarwriter.h>
 #include <api/xmlplanewriter.h>
 
 #include "../common/fixture.h"
@@ -104,6 +107,141 @@ namespace
         QFile f(path);
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
         f.write(text.toUtf8());
+    }
+
+    // ------------------------------------------------------------------------------------ plane polar definitions
+    // Values with more digits than any fixed format keeps, in SI units: a polar written to XML and read back must be identical.
+    constexpr double D_VELOCITY = 12.3456789012345;   // m/s
+    constexpr double D_ALPHA    = 3.14159265358979;   // deg
+
+    /** A polar definition with many-digit values in every field that the polar XML holds, for the given type */
+    PlanePolar *makeDigitsPolar(xfl::enumPolarType type, std::string const &planeName, std::string const &name)
+    {
+        PlanePolar *pPolar = new PlanePolar;
+        pPolar->setPlaneName(planeName);
+        pPolar->setName(name);
+        pPolar->setType(type);
+        pPolar->setViscous(false);
+        pPolar->setVelocity(D_VELOCITY);
+        pPolar->setAlphaSpec(D_ALPHA);
+        pPolar->setReferenceDim(xfl::CUSTOM);              // otherwise the reference values are recomputed from the plane on loading
+        pPolar->setReferenceArea(0.123456789012345);       // m2
+        pPolar->setReferenceSpanLength(1.23456789012345);  // m
+        pPolar->setReferenceChordLength(0.234567890123456);// m
+        pPolar->setGroundHeight(0.0987654321098765);       // m
+        pPolar->setNCrit(8.7654321098765);
+        pPolar->setXTrTop(0.123456789012345);
+        pPolar->setXTrBot(0.987654321098765);
+        pPolar->setAutoInertia(false);
+        pPolar->setMass(1.23456789012345);                 // kg
+        pPolar->setCoG({0.123456789012345, -0.0123456789012345, 0.0345678901234567}); // m
+        pPolar->setInertiaTensor(0.0123456789012345, 0.0234567890123456, 0.0345678901234567, -0.00456789012345678); // kg.m2
+        pPolar->appendExtraDrag("Digits", 0.0123456789012345, 0.0234567890123456);
+        return pPolar;
+    }
+
+    /** Fields that exist only in the polar types that have them: flaps (T1-5, T7, T8), AVL controls (T7), ranges (T6) */
+    void addTypeSpecificDigits(PlanePolar *pPolar, int nWings)
+    {
+        pPolar->clearFlapCtrls();
+        if(pPolar->isType123458() || pPolar->isType7())
+        {
+            pPolar->addFlapCtrl(AngleControl("w1", {1.23456789012345, -2.34567890123456}));
+            pPolar->addFlapCtrl(AngleControl("w2", {3.45678901234567}));
+        }
+        if(pPolar->isType7())
+        {
+            pPolar->clearAVLCtrls();
+            pPolar->addAVLControl(AngleControl("Elevator", {0.123456789012345, 1.09876543210987}));
+        }
+        if(pPolar->isType6())
+        {
+            pPolar->m_OperatingRange[0].setRange(5.123456789012345, 25.987654321098765); // m/s
+            pPolar->m_OperatingRange[1].setRange(-1.23456789012345, 11.2345678901234);   // deg
+            pPolar->m_OperatingRange[2].setRange(-0.123456789012345, 0.234567890123456); // deg
+            pPolar->m_InertiaRange[0].setRange(0.912345678901234, 1.31234567890123);     // kg
+            pPolar->m_InertiaRange[1].setRange(-0.0123456789012345, 0.0345678901234567); // m
+            pPolar->m_InertiaRange[2].setRange(0.00123456789012345, 0.0112345678901234); // m
+            pPolar->clearAngleRangeList();
+            for(int iw=0; iw<nWings; iw++)
+                pPolar->m_AngleRange.push_back({CtrlRange("Tilt", -1.0123456789012345*(iw+1), 2.0234567890123456*(iw+1))}); // deg
+        }
+    }
+
+    /** Name of the first definition field (the ones written to the XML) that differs between two polars, compared exactly; empty if none */
+    QString firstDifference(PlanePolar const &a, PlanePolar const &b)
+    {
+        QString diff;
+        auto check = [&diff](char const *field, double x, double y) {if(diff.isEmpty() && !(x==y)) diff = QString("%1: %2 vs %3").arg(field).arg(x, 0, 'g', 17).arg(y, 0, 'g', 17);};
+        auto checkRange = [&check](char const *field, CtrlRange const &x, CtrlRange const &y)
+        {
+            check(field, x.ctrlMin(), y.ctrlMin());
+            check(field, x.ctrlMax(), y.ctrlMax());
+        };
+        if(a.name()!=b.name()) return "name";
+        if(a.planeName()!=b.planeName()) return "plane name";
+        if(a.type()!=b.type()) return "type";
+        if(a.isFixedSpeedPolar() || a.isBetaPolar()) check("velocity", a.velocity(), b.velocity()); // written for these types only
+        if(a.isBetaPolar()) check("alpha", a.alphaSpec(), b.alphaSpec());
+        check("reference area", a.referenceArea(), b.referenceArea());
+        check("reference span", a.referenceSpanLength(), b.referenceSpanLength());
+        check("reference chord", a.referenceChordLength(), b.referenceChordLength());
+        check("ground height", a.groundHeight(), b.groundHeight());
+        check("viscosity", a.viscosity(), b.viscosity());
+        check("density", a.density(), b.density());
+        check("NCrit", a.NCrit(), b.NCrit());
+        check("XTrTop", a.XTrTop(), b.XTrTop());
+        check("XTrBot", a.XTrBot(), b.XTrBot());
+        check("mass", a.mass(), b.mass());
+        check("CoG x", a.CoG().x, b.CoG().x);
+        check("CoG y", a.CoG().y, b.CoG().y);
+        check("CoG z", a.CoG().z, b.CoG().z);
+        check("Ixx", a.Ixx(), b.Ixx());
+        check("Iyy", a.Iyy(), b.Iyy());
+        check("Izz", a.Izz(), b.Izz());
+        check("Ixz", a.Ixz(), b.Ixz());
+        check("wake progression", a.wakePanelFactor(), b.wakePanelFactor());
+        check("wake length", a.totalWakeLengthFactor(), b.totalWakeLengthFactor());
+        if(a.bAutoInertia()!=b.bAutoInertia()) return "auto inertia";
+        if(a.isViscous()!=b.isViscous()) return "viscous";
+        if(a.bThinSurfaces()!=b.bThinSurfaces()) return "thin surfaces";
+        if(a.analysisMethod()!=b.analysisMethod()) return "method";
+        if(a.extraDragCount()!=b.extraDragCount()) return "extra drag count";
+        for(int i=0; i<a.extraDragCount() && i<b.extraDragCount(); i++)
+        {
+            check("extra drag area", a.extraDrag(i).area(), b.extraDrag(i).area());
+            check("extra drag coef", a.extraDrag(i).coef(), b.extraDrag(i).coef());
+        }
+        if(a.isType123458() || a.isType7())
+        {
+            if(a.nFlapCtrls()!=b.nFlapCtrls()) return "flap controls count";
+            for(int iw=0; iw<a.nFlapCtrls(); iw++)
+            {
+                if(a.flapCtrls(iw).nValues()!=b.flapCtrls(iw).nValues()) return "flap count";
+                for(int k=0; k<a.flapCtrls(iw).nValues(); k++) check("flap angle", a.flapCtrls(iw).value(k), b.flapCtrls(iw).value(k));
+            }
+        }
+        if(a.isType7())
+        {
+            if(a.nAVLCtrls()!=b.nAVLCtrls()) return "AVL controls count";
+            for(int ie=0; ie<a.nAVLCtrls(); ie++)
+            {
+                if(a.AVLCtrl(ie).name()!=b.AVLCtrl(ie).name() || a.AVLCtrl(ie).nValues()!=b.AVLCtrl(ie).nValues()) return "AVL control";
+                for(int k=0; k<a.AVLCtrl(ie).nValues(); k++) check("AVL gain", a.AVLCtrl(ie).value(k), b.AVLCtrl(ie).value(k));
+            }
+        }
+        if(a.isType6())
+        {
+            for(int i=0; i<3; i++) checkRange("operating range", a.m_OperatingRange.at(i), b.m_OperatingRange.at(i));
+            for(int i=0; i<3; i++) checkRange("inertia range",   a.m_InertiaRange.at(i),   b.m_InertiaRange.at(i));
+            if(a.m_AngleRange.size()!=b.m_AngleRange.size()) return "angle range wings";
+            for(size_t iw=0; iw<a.m_AngleRange.size(); iw++)
+            {
+                if(a.m_AngleRange.at(iw).size()!=b.m_AngleRange.at(iw).size()) return "angle range controls";
+                for(size_t ic=0; ic<a.m_AngleRange.at(iw).size(); ic++) checkRange("angle range", a.m_AngleRange.at(iw).at(ic), b.m_AngleRange.at(iw).at(ic));
+            }
+        }
+        return diff;
     }
 
     using Coords = std::vector<std::pair<double,double>>;
@@ -189,6 +327,15 @@ class TestCli : public QObject
         void putReplaceKeepsPolarsEmptied();
         void putAddsANewPlane();
         void putRefusesExistingOutputWithoutForce();
+
+        void polarXmlKeepsEveryDigit_data();
+        void polarXmlKeepsEveryDigit();
+        void polarGetPutRoundTripT1T7();
+        void polarGetPutKeepsEveryDigitThroughTheProject();
+        void polarGetWritesXmlAndRefuses();
+        void polarPutRefusals();
+        void polarPutReplaceDeletesOperatingPoints();
+        void polarPutPlaneAndNameOptions();
 
         void foilNacaMatchesKnownValues();
         void foilNacaTargets();
@@ -346,10 +493,12 @@ void TestCli::usageErrors()
     QCOMPARE(runCli({"plane", "get", m_project, "Test plane"}).code, cli::EXIT_USAGE);          // -o missing
     QCOMPARE(runCli({"plane", "get", m_project, "Test plane", "-o"}).code, cli::EXIT_USAGE);    // value missing
     QCOMPARE(runCli({"plane", "put", m_project, m_xml}).code, cli::EXIT_USAGE);                 // --save missing
+    QCOMPARE(runCli({"polar"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"polar", "nonsense"}).code, cli::EXIT_USAGE);
 
     CliRun r = runCli({"--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
-    QCOMPARE(r.json["commands"].toArray().size(), 3+10);   // info, plane get/put, and the 10 foil commands
+    QCOMPARE(r.json["commands"].toArray().size(), 5+10);   // info, plane get/put, polar get/put, and the 10 foil commands
     r = runCli({"foil", "flap", "--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
     QCOMPARE(r.json["commands"].toArray().size(), 1);
@@ -497,6 +646,296 @@ void TestCli::putRefusesExistingOutputWithoutForce()
     QCOMPARE(r.code, cli::EXIT_FAILED);
     QVERIFY(r.json["error"].toString().contains("--force"));
     QCOMPARE(fileBytes(out), QByteArray("precious"));
+}
+
+
+// ---------------------------------------------------------------------------------------------------- polar commands
+
+void TestCli::polarXmlKeepsEveryDigit_data()
+{
+    QTest::addColumn<int>("type");
+    QTest::newRow("T1") << int(xfl::T1POLAR);
+    QTest::newRow("T5") << int(xfl::T5POLAR);
+    QTest::newRow("T6") << int(xfl::T6POLAR);
+    QTest::newRow("T7") << int(xfl::T7POLAR);
+}
+
+
+void TestCli::polarXmlKeepsEveryDigit()
+{
+    // the writer and the reader alone, without a plane: every double of the definition must survive exactly
+    QFETCH(int, type);
+    std::unique_ptr<PlanePolar> pPolar(makeDigitsPolar(xfl::enumPolarType(type), "Any plane", "Digits polar"));
+    addTypeSpecificDigits(pPolar.get(), 3);
+
+    QString xmlPath = path("digits.xml");
+    {
+        QFile f(xmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        XmlPlanePolarWriter writer(f);
+        writer.writeXMLWPolar(pPolar.get());
+        QVERIFY(!writer.hasError());
+    }
+    QFile f(xmlPath);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    XmlPlanePolarReader reader(f);
+    QVERIFY(reader.readXMLPolarFile());
+    std::unique_ptr<PlanePolar> pRead(reader.wpolar());
+    QVERIFY(pRead);
+
+    QString diff = firstDifference(*pPolar, *pRead);
+    QVERIFY2(diff.isEmpty(), qPrintable(diff));
+}
+
+
+void TestCli::polarGetPutRoundTripT1T7()
+{
+    // the fixture polars (T1 with results, T7): get, put over the original, get again: the two XML files are identical
+    globals::deleteObjects();
+    PlaneXfl *pFixture = fixture::makePlane("Test plane");
+    fixture::runT1Polar(pFixture, ALPHAS_DEG);
+    fixture::runT7Polar(pFixture, {0.0});
+    QString project = path("t1t7.fl5");
+    std::string log;
+    QVERIFY2(io::saveProject(project.toStdString(), log), log.c_str());
+    globals::deleteObjects();
+
+    for(QString const &polarName : {QString("T1 polar"), QString("T7 polar")})
+    {
+        QString first = path("first_"+polarName+".xml");
+        QString second = path("second_"+polarName+".xml");
+        QString out = path("out_"+polarName+".fl5");
+
+        CliRun r = runCli({"polar", "get", project, "--plane", "Test plane", "--polar", polarName, "-o", first});
+        QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+        QCOMPARE(r.json["plane"].toString(), QString("Test plane"));
+        QCOMPARE(r.json["polar"].toString(), polarName);
+        QCOMPARE(r.json["type"].toString(), polarName.startsWith("T1") ? QString("T1") : QString("T7"));
+        QVERIFY(r.json["units"].toString().startsWith("SI"));
+
+        r = runCli({"polar", "put", project, first, "--save", out, "--replace"});
+        QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+        QVERIFY(r.json["replaced"].toBool());
+        QCOMPARE(r.json["type"].toString(), polarName.startsWith("T1") ? QString("T1") : QString("T7"));
+
+        r = runCli({"polar", "get", out, "--plane", "Test plane", "--polar", polarName, "-o", second});
+        QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+        QVERIFY(!fileBytes(first).isEmpty());
+        QVERIFY2(fileBytes(first)==fileBytes(second), qPrintable(polarName+": the XML changed through put"));
+    }
+}
+
+
+void TestCli::polarGetPutKeepsEveryDigitThroughTheProject()
+{
+    // many-digit definitions of T1, T6 and T7 polars: get, put (replace) into a copy, load the copy and compare exactly
+    globals::deleteObjects();
+    PlaneXfl *pPlane = fixture::makePlane("Digits plane");
+    QVERIFY(pPlane);
+    std::vector<xfl::enumPolarType> types = {xfl::T1POLAR, xfl::T6POLAR, xfl::T7POLAR};
+    for(xfl::enumPolarType type : types)
+    {
+        PlanePolar *pPolar = makeDigitsPolar(type, "Digits plane", "Digits "+cli::polarTypeName(type).toStdString());
+        addTypeSpecificDigits(pPolar, pPlane->nWings());
+        pPolar->clearFlapCtrls();   // the fixture plane has no flaps: the flap settings of the plane's 3 wings are empty
+        for(int iw=0; iw<pPlane->nWings(); iw++) pPolar->addFlapCtrl();
+        pPolar->clearAVLCtrls();    // and no control surfaces: AVL gains are tested without a plane in polarXmlKeepsEveryDigit
+        Objects3d::insertPlPolar(pPolar);
+    }
+    QString project = path("digits.fl5");
+    std::string log;
+    QVERIFY2(io::saveProject(project.toStdString(), log), log.c_str());
+    globals::deleteObjects();
+
+    QByteArray projectBytes = fileBytes(project);
+    for(xfl::enumPolarType type : types)
+    {
+        QString typeName = cli::polarTypeName(type);
+        QString polarName = "Digits "+typeName;
+        QString xml = path(typeName+".xml");
+        QString out = path(typeName+".fl5");
+
+        CliRun r = runCli({"polar", "get", project, "--plane", "Digits plane", "--polar", polarName, "-o", xml});
+        QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+        r = runCli({"polar", "put", project, xml, "--save", out, "--replace"});
+        QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+        QVERIFY2(r.json["warnings"].toArray().isEmpty(), qPrintable(r.err));  // nothing had to be resized
+        QCOMPARE(fileBytes(project), projectBytes);
+
+        // the expected polar, rebuilt as above, against the one in the saved copy
+        PlanePolar *pExpected = makeDigitsPolar(type, "Digits plane", polarName.toStdString());
+        addTypeSpecificDigits(pExpected, 3);
+        pExpected->clearFlapCtrls();
+        for(int iw=0; iw<3; iw++) pExpected->addFlapCtrl();
+        pExpected->clearAVLCtrls();
+        std::unique_ptr<PlanePolar> guardExpected(pExpected);
+
+        QString err = cli::loadProjectFile(out);
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        PlanePolar *pSaved = Objects3d::wPolar(Objects3d::plane("Digits plane"), polarName.toStdString());
+        QVERIFY(pSaved);
+        QString diff = firstDifference(*pExpected, *pSaved);
+        QVERIFY2(diff.isEmpty(), qPrintable(typeName+": "+diff));
+        globals::deleteObjects();
+    }
+}
+
+
+void TestCli::polarGetWritesXmlAndRefuses()
+{
+    QByteArray projectBytes = fileBytes(m_project);
+    QString xml = path("polar.xml");
+    CliRun r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QString text = QString::fromUtf8(fileBytes(xml));
+    QVERIFY(text.contains("<xflPlanePolar"));
+    QVERIFY(text.contains("<Polar_Name>T1 polar</Polar_Name>"));
+    QVERIFY(text.contains("<Fixed_Velocity>10</Fixed_Velocity>"));  // 10 m/s, no padding or fixed decimals
+
+    r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
+    r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml, "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+
+    r = runCli({"polar", "get", m_project, "--plane", "No plane", "--polar", "T1 polar", "-o", path("a.xml")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("Test plane")); // lists the available planes
+    r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "No polar", "-o", path("b.xml")});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("T1 polar"));   // lists the available polars
+    QVERIFY(!QFileInfo::exists(path("b.xml")));
+    r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", m_project});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    r = runCli({"polar", "get", m_project, "--polar", "T1 polar", "-o", path("c.xml")});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QCOMPARE(fileBytes(m_project), projectBytes);
+}
+
+
+void TestCli::polarPutRefusals()
+{
+    QByteArray projectBytes = fileBytes(m_project);
+    QString xml = path("polar.xml");
+    CliRun r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QString text = QString::fromUtf8(fileBytes(xml));
+    QString out = path("out.fl5");
+
+    // existing polar without --replace
+    r = runCli({"polar", "put", m_project, xml, "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--replace"));
+    QVERIFY(!QFileInfo::exists(out));
+
+    // the plane of the XML is not in the project
+    QString noPlane = text;
+    noPlane.replace("<Plane_Name>Test plane</Plane_Name>", "<Plane_Name>Missing plane</Plane_Name>");
+    QVERIFY(noPlane!=text);
+    writeText(path("noplane.xml"), noPlane);
+    r = runCli({"polar", "put", m_project, path("noplane.xml"), "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("Missing plane"));
+    QVERIFY(r.json["error"].toString().contains("Test plane")); // lists the available planes
+    QVERIFY(!QFileInfo::exists(out));
+
+    // no plane name in the XML and no --plane
+    QString blank = text;
+    blank.replace("<Plane_Name>Test plane</Plane_Name>", "<Plane_Name></Plane_Name>");
+    writeText(path("blank.xml"), blank);
+    r = runCli({"polar", "put", m_project, path("blank.xml"), "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--plane"));
+
+    // unreadable XML: not XML, wrong root element, truncated
+    writeText(path("garbage.xml"), "this is not xml at all");
+    writeText(path("wrongroot.xml"), "<?xml version=\"1.0\"?><something/>");
+    writeText(path("truncated.xml"), text.left(text.size()/2));
+    for(QString const &bad : {QString("garbage.xml"), QString("wrongroot.xml"), QString("truncated.xml")})
+    {
+        r = runCli({"polar", "put", m_project, path(bad), "--save", out});
+        QCOMPARE(r.code, cli::EXIT_FAILED);
+        QVERIFY2(r.json["error"].toString().contains(bad), qPrintable(bad+": "+r.json["error"].toString()));
+        QVERIFY(!QFileInfo::exists(out));
+    }
+    r = runCli({"polar", "put", m_project, path("missing.xml"), "--save", out});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+
+    // NaN and infinity
+    for(QString const &bad : {QString("nan"), QString("inf")})
+    {
+        QString nanXml = text;
+        QRegularExpression re("<Fixed_Velocity>[^<]*</Fixed_Velocity>");
+        QVERIFY(nanXml.contains(re));
+        nanXml.replace(re, "<Fixed_Velocity>"+bad+"</Fixed_Velocity>");
+        writeText(path("nan.xml"), nanXml);
+        r = runCli({"polar", "put", m_project, path("nan.xml"), "--save", out, "--replace"});
+        QCOMPARE(r.code, cli::EXIT_FAILED);
+        QVERIFY2(r.json["error"].toString().contains("Fixed_Velocity"), qPrintable(r.json["error"].toString()));
+        QVERIFY(!QFileInfo::exists(out));
+    }
+
+    // output rules
+    r = runCli({"polar", "put", m_project, xml, "--save", m_project, "--replace"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    writeText(out, "precious");
+    r = runCli({"polar", "put", m_project, xml, "--save", out, "--replace"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
+    QCOMPARE(fileBytes(out), QByteArray("precious"));
+    r = runCli({"polar", "put", m_project, xml});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+
+    QCOMPARE(fileBytes(m_project), projectBytes); // the input is never touched
+}
+
+
+void TestCli::polarPutReplaceDeletesOperatingPoints()
+{
+    QByteArray projectBytes = fileBytes(m_project);
+    QString xml = path("polar.xml");
+    CliRun r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QString out = path("out.fl5");
+    r = runCli({"polar", "put", m_project, xml, "--save", out, "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["replaced"].toBool());
+    QCOMPARE(r.json["operating_points_deleted"].toInt(), N_OPPS);
+    QCOMPARE(r.json["polars_of_plane"].toInt(), 1);
+    QCOMPARE(fileBytes(m_project), projectBytes);
+
+    CliRun info = runCli({"info", out});
+    QJsonArray polars = info.json["plane_polars"].toArray();
+    QCOMPARE(polars.size(), 1);
+    QCOMPARE(polars.first().toObject()["operating_points"].toInt(), 0);
+    QCOMPARE(info.json["planes"].toArray().size(), 1);
+}
+
+
+void TestCli::polarPutPlaneAndNameOptions()
+{
+    // the XML names another plane and another polar; --plane and --name attach it to "Test plane" as a second polar
+    QString xml = path("polar.xml");
+    CliRun r = runCli({"polar", "get", m_project, "--plane", "Test plane", "--polar", "T1 polar", "-o", xml});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QString text = QString::fromUtf8(fileBytes(xml));
+    text.replace("<Plane_Name>Test plane</Plane_Name>", "<Plane_Name>Elsewhere</Plane_Name>");
+    writeText(xml, text);
+
+    QString out = path("out.fl5");
+    r = runCli({"polar", "put", m_project, xml, "--save", out, "--plane", "Test plane", "--name", "Copy of T1"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!r.json["replaced"].toBool());
+    QCOMPARE(r.json["plane"].toString(), QString("Test plane"));
+    QCOMPARE(r.json["polar"].toString(), QString("Copy of T1"));
+    QCOMPARE(r.json["polars_of_plane"].toInt(), 2);
+
+    CliRun info = runCli({"info", out});
+    QJsonArray polars = info.json["plane_polars"].toArray();
+    QCOMPARE(polars.size(), 2);
+    int nOpps = 0;
+    for(QJsonValue const &pv : polars) nOpps += pv.toObject()["operating_points"].toInt();
+    QCOMPARE(nOpps, N_OPPS); // the original polar keeps its results, the new one has none
 }
 
 

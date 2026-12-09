@@ -70,6 +70,9 @@ class FL5IOLIB_EXPORT XflXmlWriter : public QXmlStreamWriter
         void writeFluidProperties(double viscosity, double density);
         void writeWakeData(const Polar3d &polar3d);
 
+        /** Shortest decimal text that reads back as exactly the same double; locale independent */
+        static QString fullPrecision(double value);
+
     protected:
         QString m_Path, m_FileName;
 };

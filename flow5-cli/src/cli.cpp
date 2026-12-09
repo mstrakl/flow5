@@ -49,6 +49,10 @@ namespace
              "write an xfl plane to a plane XML file (SI units, foils referenced by name)"},
             {"plane put", "plane put <project.fl5> <file.xml> --save <out.fl5> [--replace] [--force]",
              "import a plane XML into a copy of the project; --replace replaces a plane of the same name, keeping its polars emptied"},
+            {"polar get", "polar get <project.fl5> --plane <plane name> --polar <polar name> -o <file.xml> [--force]",
+             "write the definition of a plane polar (the analysis, not its results) to a polar XML file (SI units)"},
+            {"polar put", "polar put <project.fl5> <file.xml> --save <out.fl5> [--plane <name>] [--name <polar name>] [--replace] [--force]",
+             "add a plane polar definition to a copy of the project (plane: --plane, else the one named in the XML); --replace replaces a polar of the same name and deletes its operating points"},
             {"foil get", "foil get <project.fl5> --foil <name> -o <out.dat> [--force]",
              "export a foil of a project to a .dat file (7 decimals)"},
             {"foil import", "foil import <project.fl5> <file.dat> --save <out.fl5> [--name <name>] [--replace] [--force]",
@@ -126,6 +130,19 @@ namespace
                 return sub=="get" ? cli::cmdPlaneGet(subArgs, ctx) : cli::cmdPlanePut(subArgs, ctx);
             }
             return cli::usageError(QString("plane: unknown subcommand '%1' (expected: get or put)").arg(sub));
+        }
+        if(cmd=="polar")
+        {
+            if(rest.isEmpty()) return cli::usageError("polar: missing subcommand (expected: get or put)");
+            if(isHelp(rest.first())) return helpResult();
+            QString sub = rest.first();
+            QStringList subArgs = rest.mid(1);
+            if(sub=="get" || sub=="put")
+            {
+                if(subArgs.size()==1 && isHelp(subArgs.first())) return helpResult("polar "+sub);
+                return sub=="get" ? cli::cmdPolarGet(subArgs, ctx) : cli::cmdPolarPut(subArgs, ctx);
+            }
+            return cli::usageError(QString("polar: unknown subcommand '%1' (expected: get or put)").arg(sub));
         }
         if(cmd=="foil")
         {

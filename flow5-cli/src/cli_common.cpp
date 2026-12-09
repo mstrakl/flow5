@@ -53,6 +53,14 @@ QJsonValue cli::Context::num(double value, QString const &what)
 }
 
 
+QString cli::polarTypeName(xfl::enumPolarType type)
+{
+    int idx = int(type);
+    if(idx>=int(xfl::T1POLAR) && idx<=int(xfl::T8POLAR)) return QString("T%1").arg(idx-int(xfl::T1POLAR)+1);
+    return QString("other");
+}
+
+
 QString cli::parseArgs(QStringList const &args, QStringList const &valueOptions, QStringList const &flagOptions, ParsedArgs &parsed)
 {
     parsed = ParsedArgs();

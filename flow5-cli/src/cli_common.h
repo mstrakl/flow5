@@ -37,6 +37,8 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <api/enums_objects.h>
+
 class Foil;
 
 namespace cli
@@ -115,6 +117,9 @@ namespace cli
      */
     QString saveProjectAtomic(QString const &path);
 
+    /** Polar type as "T1".."T8" (T1 to T4 for foil polars: fixed speed, fixed lift, rubber chord, fixed alpha) */
+    QString polarTypeName(xfl::enumPolarType type);
+
     /** The properties of a foil as JSON, with the keys of "info": nodes, thickness, camber, TE gap, flaps (fractions of the chord) */
     QJsonObject foilJson(Context &ctx, Foil const *pFoil);
 
@@ -123,6 +128,8 @@ namespace cli
     Result cmdPlaneGet(QStringList const &args, Context &ctx);
     Result cmdPlanePut(QStringList const &args, Context &ctx);
     Result cmdFoil(QString const &sub, QStringList const &args, Context &ctx);
+    Result cmdPolarGet(QStringList const &args, Context &ctx);
+    Result cmdPolarPut(QStringList const &args, Context &ctx);
 
     /** The sub-commands of "foil", for the dispatcher and the help */
     QStringList foilSubcommands();

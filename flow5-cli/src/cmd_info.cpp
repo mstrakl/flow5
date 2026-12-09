@@ -44,14 +44,6 @@
 
 namespace
 {
-    /** Polar type as "T1".."T8" (T1 to T4 for foil polars: fixed speed, fixed lift, rubber chord, fixed alpha) */
-    QString polarTypeName(xfl::enumPolarType type)
-    {
-        int idx = int(type);
-        if(idx>=int(xfl::T1POLAR) && idx<=int(xfl::T8POLAR)) return QString("T%1").arg(idx-int(xfl::T1POLAR)+1);
-        return QString("other");
-    }
-
     QString wingTypeName(xfl::enumType type)
     {
         switch(type)
@@ -82,7 +74,7 @@ namespace
         QJsonObject o;
         o["foil"] = QString::fromStdString(pPolar->foilName());
         o["name"] = name;
-        o["type"] = polarTypeName(pPolar->type());
+        o["type"] = cli::polarTypeName(pPolar->type());
         o["reynolds"] = ctx.num(pPolar->Reynolds(), name+" Reynolds number");
         o["points"] = pPolar->dataSize();
         return o;
@@ -150,7 +142,7 @@ namespace
         QJsonObject o;
         o["plane"] = QString::fromStdString(pPolar->planeName());
         o["name"] = QString::fromStdString(pPolar->name());
-        o["type"] = polarTypeName(pPolar->type());
+        o["type"] = cli::polarTypeName(pPolar->type());
         o["operating_points"] = nOpps;
         return o;
     }

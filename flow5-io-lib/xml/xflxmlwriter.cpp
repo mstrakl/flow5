@@ -50,20 +50,16 @@
 #include <wingxfl.h>
 
 
-namespace
-{
-    /**
-     * Shortest decimal text that reads back as exactly the same double.
-     * Fixed formats such as %7.3f rounded the geometry (e.g. a chord of 0.208529 m was written 0.209 m),
-     * so that a plane exported to XML and imported back was not the same plane.
-     */
-    QString fullPrecision(double value)
-    {
-        return QString::number(value, 'g', QLocale::FloatingPointShortest);
-    }
-}
 #include <xml_globals.h>
 
+
+
+QString XflXmlWriter::fullPrecision(double value)
+{
+    // Fixed formats such as %7.3f rounded the geometry (e.g. a chord of 0.208529 m was written 0.209 m),
+    // so that an object exported to XML and imported back was not the same object.
+    return QString::number(value, 'g', QLocale::FloatingPointShortest);
+}
 
 
 XflXmlWriter::XflXmlWriter(QFile &XFile) : QXmlStreamWriter()

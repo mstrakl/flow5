@@ -78,6 +78,10 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
 //    PlaneXfl const *pPlaneXfl = dynamic_cast<PlaneXfl const*>(pPlane);
 
     QString strange;
+
+    // "min max" of a control range, at full precision
+    auto rangeText = [](double min, double max) {return fullPrecision(min) + " " + fullPrecision(max);};
+
     writeStartElement("Polar");
     {
         writeTextElement("Polar_Name", QString::fromStdString(pPlPolar->name()));
@@ -94,7 +98,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
         writeTextElement("Thin_Surfaces",        pPlPolar->bThinSurfaces()      ? "true" : "false");
         writeTextElement("Ground_Effect",        pPlPolar->bGroundEffect()      ? "true" : "false");
         writeTextElement("Free_Surface",         pPlPolar->bFreeSurfaceEffect() ? "true" : "false");
-        writeTextElement("Ground_Height",        QString::asprintf("%g", pPlPolar->groundHeight()*Units::mtoUnit()));
+        writeTextElement("Ground_Height",        fullPrecision(pPlPolar->groundHeight()*Units::mtoUnit()));
 
         writeWakeData(*pPlPolar);
 
@@ -103,9 +107,9 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
             writeComment    ("Available options are PLANFORM, PROJECTED, CUSTOM");
             writeTextElement("Reference_Dimensions",    xml::referenceDimension(pPlPolar->referenceDim()));
             writeComment("The following fields are required only if dimensions are set to CUSTOM");
-            writeTextElement("Reference_Area",          QString::asprintf("%g", pPlPolar->referenceArea()*Units::m2toUnit()));
-            writeTextElement("Reference_Span_Length",   QString::asprintf("%g", pPlPolar->referenceSpanLength()*Units::mtoUnit()));
-            writeTextElement("Reference_Chord_Length",  QString::asprintf("%g", pPlPolar->referenceChordLength()*Units::mtoUnit()));
+            writeTextElement("Reference_Area",          fullPrecision(pPlPolar->referenceArea()*Units::m2toUnit()));
+            writeTextElement("Reference_Span_Length",   fullPrecision(pPlPolar->referenceSpanLength()*Units::mtoUnit()));
+            writeTextElement("Reference_Chord_Length",  fullPrecision(pPlPolar->referenceChordLength()*Units::mtoUnit()));
             writeTextElement("Include_Other_Wing_Area", pPlPolar->bIncludeOtherWingAreas() ? "true" : "false");
         }
         writeEndElement();
@@ -119,12 +123,9 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
             writeComment("Set the field From_CL to true if the viscous properties are interpolated using the local lift coefficient, i.e. the xflr5 method; "
                          "and to false if they are interpolated from the local apparent angle, e.g. the case of control polars and the viscous loop.");
             writeTextElement("From_CL",             pPlPolar->isViscFromCl() ?       "true" : "false");
-            strange = QString::asprintf("%.2f", pPlPolar->NCrit());
-            writeTextElement("NCrit",   strange);
-            strange = QString::asprintf("%.3f", pPlPolar->XTrTop());
-            writeTextElement("XTrTop",   strange);
-            strange = QString::asprintf("%.3f", pPlPolar->XTrBot());
-            writeTextElement("XTrBot",   strange);
+            writeTextElement("NCrit",   fullPrecision(pPlPolar->NCrit()));
+            writeTextElement("XTrTop",  fullPrecision(pPlPolar->XTrTop()));
+            writeTextElement("XTrBot",  fullPrecision(pPlPolar->XTrBot()));
             writeTextElement("TransAtHinge", pPlPolar->bTransAtHinge() ? "true" : "false");
         }
         writeEndElement();
@@ -147,11 +148,11 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
 
         if(pPlPolar->isFixedSpeedPolar() || pPlPolar->isBetaPolar())
         {
-            writeTextElement("Fixed_Velocity",     QString("%1").arg(pPlPolar->velocity()*Units::mstoUnit(),11,'f',5));
+            writeTextElement("Fixed_Velocity",     fullPrecision(pPlPolar->velocity()*Units::mstoUnit()));
         }
         if(pPlPolar->isBetaPolar())
         {
-            writeTextElement("Fixed_AOA",          QString("%1").arg(pPlPolar->alphaSpec(),11,'f',5));
+            writeTextElement("Fixed_AOA",          fullPrecision(pPlPolar->alphaSpec()));
         }
 
         if(pPlPolar->isStabilityPolar())
@@ -172,7 +173,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                             strange.clear();
                             for(int ic=0; ic<ctrl.nValues(); ic++)
                             {
-                                strange += QString::asprintf("  %g", pPlPolar->AVLGain(ie, ic));
+                                strange += "  " + fullPrecision(pPlPolar->AVLGain(ie, ic));
                             }
                             writeTextElement("gains", strange);
                         }
@@ -196,7 +197,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                     {
                         for(int k=0; k<ac.nValues(); k++)
                         {
-                            str = QString::asprintf("%.3f", ac.value(k));
+                            str = fullPrecision(ac.value(k));
                             writeTextElement(QString::asprintf("flap_%d", k+1), str);
                         }
                     }
@@ -213,11 +214,11 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                 QString str;
                 writeTextElement("Adjusted_velocity", pPlPolar->isAdjustedVelocity() ? "true" : "false");
 
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_OperatingRange.at(0).ctrlMin()*Units::mstoUnit(), pPlPolar->m_OperatingRange.at(0).ctrlMax()*Units::mstoUnit());
+                str = rangeText(pPlPolar->m_OperatingRange.at(0).ctrlMin()*Units::mstoUnit(), pPlPolar->m_OperatingRange.at(0).ctrlMax()*Units::mstoUnit());
                 writeTextElement("Velocity",  str);
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_OperatingRange.at(1).ctrlMin(), pPlPolar->m_OperatingRange.at(1).ctrlMax());
+                str = rangeText(pPlPolar->m_OperatingRange.at(1).ctrlMin(), pPlPolar->m_OperatingRange.at(1).ctrlMax());
                 writeTextElement("Alpha",  str);
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_OperatingRange.at(2).ctrlMin(), pPlPolar->m_OperatingRange.at(2).ctrlMax());
+                str = rangeText(pPlPolar->m_OperatingRange.at(2).ctrlMin(), pPlPolar->m_OperatingRange.at(2).ctrlMax());
                 writeTextElement("Beta",  str);
             }
             writeEndElement();
@@ -225,11 +226,11 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
             writeStartElement("Inertia_range");
             {
                 QString str;
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_InertiaRange.at(0).ctrlMin()*Units::kgtoUnit(), pPlPolar->m_InertiaRange.at(0).ctrlMax()*Units::kgtoUnit());
+                str = rangeText(pPlPolar->m_InertiaRange.at(0).ctrlMin()*Units::kgtoUnit(), pPlPolar->m_InertiaRange.at(0).ctrlMax()*Units::kgtoUnit());
                 writeTextElement("Mass",  str);
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_InertiaRange.at(1).ctrlMin()*Units::mtoUnit(), pPlPolar->m_InertiaRange.at(1).ctrlMax()*Units::mtoUnit());
+                str = rangeText(pPlPolar->m_InertiaRange.at(1).ctrlMin()*Units::mtoUnit(), pPlPolar->m_InertiaRange.at(1).ctrlMax()*Units::mtoUnit());
                 writeTextElement("CoG_x", str);
-                str = QString::asprintf("%3.f %3.f", pPlPolar->m_InertiaRange.at(2).ctrlMin()*Units::mtoUnit(), pPlPolar->m_InertiaRange.at(2).ctrlMax()*Units::mtoUnit());
+                str = rangeText(pPlPolar->m_InertiaRange.at(2).ctrlMin()*Units::mtoUnit(), pPlPolar->m_InertiaRange.at(2).ctrlMax()*Units::mtoUnit());
                 writeTextElement("CoG_z", str);
             }
             writeEndElement();
@@ -245,7 +246,7 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
                         for(uint c=0; c<pPlPolar->m_AngleRange.at(iw).size(); c++)
                         {
                             QString str;
-                            str = QString::asprintf("%.3f %.3f", pPlPolar->angleRange(iw, c).ctrlMin(), pPlPolar->angleRange(iw, c).ctrlMax());
+                            str = rangeText(pPlPolar->angleRange(iw, c).ctrlMin(), pPlPolar->angleRange(iw, c).ctrlMax());
                             writeTextElement(QString::fromUtf8("Range_%1").arg(c), str);
                         }
                     }
@@ -264,13 +265,14 @@ void XmlPlanePolarWriter::writeWPolarInertia(PlanePolar const*pPlPolar)
     QString strange;
     writeStartElement("Inertia");
     {
-        writeTextElement("Mass", QString("%1").arg(pPlPolar->mass()*Units::kgtoUnit(),11,'f',5));
-        strange = QString::asprintf("%.5g, %.5g, %.5g", pPlPolar->CoG().x*Units::mtoUnit(), pPlPolar->CoG().y*Units::mtoUnit(), pPlPolar->CoG().z*Units::mtoUnit());
+        writeTextElement("Mass", fullPrecision(pPlPolar->mass()*Units::kgtoUnit()));
+        strange = fullPrecision(pPlPolar->CoG().x*Units::mtoUnit()) + ", " + fullPrecision(pPlPolar->CoG().y*Units::mtoUnit())
+                + ", " + fullPrecision(pPlPolar->CoG().z*Units::mtoUnit());
         writeTextElement("CoG", strange);
-        writeTextElement("CoG_Ixx", QString("%1").arg(pPlPolar->Ixx()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Iyy", QString("%1").arg(pPlPolar->Iyy()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Izz", QString("%1").arg(pPlPolar->Izz()*Units::kgm2toUnit(), 11, 'g', 5));
-        writeTextElement("CoG_Ixz", QString("%1").arg(pPlPolar->Ixz()*Units::kgm2toUnit(), 11, 'g', 5));
+        writeTextElement("CoG_Ixx", fullPrecision(pPlPolar->Ixx()*Units::kgm2toUnit()));
+        writeTextElement("CoG_Iyy", fullPrecision(pPlPolar->Iyy()*Units::kgm2toUnit()));
+        writeTextElement("CoG_Izz", fullPrecision(pPlPolar->Izz()*Units::kgm2toUnit()));
+        writeTextElement("CoG_Ixz", fullPrecision(pPlPolar->Ixz()*Units::kgm2toUnit()));
     }
     writeEndElement();
 }
