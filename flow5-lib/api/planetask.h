@@ -33,6 +33,7 @@
 #include <spandistribs.h>
 #include <stabderivatives.h>
 #include <vorton.h>
+#include <viscext.h>
 
 class Plane;
 class PlaneXfl;
@@ -88,6 +89,13 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         static double viscRelaxFactor() {return s_ViscRelax;}
         static bool bViscInitVTwist() {return s_bViscInitTwist;}
         static void setViscInitVTwist(bool bInit) {s_bViscInitTwist=bInit;}
+
+        /** the viscous extension options of this task, copied from s_ViscExt at construction */
+        ViscExtOptions const &viscExt() const {return m_ViscExt;}
+        void setViscExt(ViscExtOptions const &opts) {m_ViscExt=opts;}
+
+        /** the default viscous extension options of new tasks, set by the GUI settings or the CLI; all off = upstream results */
+        static ViscExtOptions s_ViscExt;
 
     private:
         bool T123458Loop();
@@ -176,6 +184,8 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
 
         bool m_bViscClamped;              /**< true if the viscous drag interpolation had to clamp Cl or Re to the polar mesh's envelope for the point being computed */
         std::string m_ViscClampSummary;   /**< bounded summary of the worst clamped station, for display in the operating point's properties */
+
+        ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from s_ViscExt at construction so that a run is not affected by later changes of the static */
 
     private:
         static bool s_bViscInitTwist;

@@ -31,11 +31,16 @@
  */
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QDockWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSettings>
 #include <QStandardItemModel>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -46,8 +51,12 @@
 #include <api/planeopp.h>
 #include <api/planepolar.h>
 #include <api/planexfl.h>
+#include <api/planetask.h>
+#include <api/llttask.h>
+#include <api/viscext.h>
 
 #include <globals/mainframe.h>
+#include <interfaces/editors/analysis3ddef/viscextdlg.h>
 #include <interfaces/editors/foiledit/foilrepaneldlg.h>
 #include <interfaces/graphs/graph/curve.h>
 #include <interfaces/graphs/graph/graph.h>
@@ -115,6 +124,7 @@ class TestGui : public QObject
         void deletingPolarPOppsEmptiesThePolarCurves();
         void deletingAllPOppsEmptiesThePolars();
         void foilRepanelRefreshesDerivedGeometry();
+        void viscExtDlgRoundTripsOptions();
 
     private:
         void loadIntoXPlane();
@@ -433,6 +443,68 @@ void TestGui::foilRepanelRefreshesDerivedGeometry()
     for(size_t i=0; i<ref.CbLine().size(); i++)
         QVERIFY(std::fabs(pBuffer->CbLine().at(i).y-ref.CbLine().at(i).y)<GEOM_TOL);
     QVERIFY(std::fabs(pBuffer->maxThickness()-ref.maxThickness())<GEOM_TOL);
+}
+
+
+void TestGui::viscExtDlgRoundTripsOptions()
+{
+    ViscExtOptions const saved = ViscExtDlg::currentOptions();
+
+    ViscExtOptions opts;
+    opts.m_bSweepCorrection  = true;
+    opts.m_bCaptureBL        = true;
+    opts.m_bTailWake         = true;
+    opts.m_bTailWakeApply    = true;
+    opts.m_bStallDiagnostics = true;
+    opts.m_LESPCrit          = 0.35;
+    opts.m_bBodyBL           = true;
+
+    // static -> widgets -> static
+    ViscExtDlg::applyOptions(opts);
+    QVERIFY(PlaneTask::s_ViscExt==opts);
+    QVERIFY(LLTTask::defaultViscExt()==opts);
+    {
+        ViscExtDlg dlg(m_pMainFrame);
+        dlg.initDialog();
+        QVERIFY2(dlg.options()==opts, dlg.options().toString().c_str());
+        int nChecked = 0;
+        for(QCheckBox const *pch : dlg.findChildren<QCheckBox*>()) if(pch->isChecked()) nChecked++;
+        QCOMPARE(nChecked, 6);
+        QCOMPARE(dlg.findChildren<QDoubleSpinBox*>().first()->value(), 0.35);
+
+        // "Restore defaults" then OK: all off in the library
+        QDialogButtonBox *pButtons = dlg.findChild<QDialogButtonBox*>();
+        QVERIFY(pButtons);
+        pButtons->button(QDialogButtonBox::RestoreDefaults)->click();
+        QVERIFY(!dlg.options().anyActive());
+        QVERIFY(PlaneTask::s_ViscExt==opts);  // not applied before OK
+        pButtons->button(QDialogButtonBox::Ok)->click();
+        QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());
+        QVERIFY(LLTTask::defaultViscExt()==ViscExtOptions());
+    }
+
+    // settings round trip; unreadable settings give all off
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
+        ViscExtDlg::applyOptions(opts);
+        ViscExtDlg::saveSettings(settings);
+        ViscExtDlg::applyOptions(ViscExtOptions());
+        ViscExtDlg::loadSettings(settings);
+        QVERIFY2(PlaneTask::s_ViscExt==opts, PlaneTask::s_ViscExt.toString().c_str());
+
+        settings.setValue("ViscExtDlg/Options", "sweep=1,nokey=2");
+        ViscExtDlg::loadSettings(settings);
+        QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());
+    }
+
+    // the extension results are span graph variables, appended after the upstream ones
+    QCOMPARE(PlaneOpp::variableCount(), 25);
+    QCOMPARE(PlaneOpp::variableName(19), std::string("Circulation"));
+    QCOMPARE(PlaneOpp::variableName(20), std::string("Local sweep (deg)"));
+
+    ViscExtDlg::applyOptions(saved);
 }
 
 

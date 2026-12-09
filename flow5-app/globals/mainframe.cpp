@@ -125,6 +125,7 @@
 #include <modules/xdirect/xdirect.h>
 #include <modules/xobjects.h>
 #include <modules/xplane/analysis/analysis3dsettings.h>
+#include <interfaces/editors/analysis3ddef/viscextdlg.h>
 #include <modules/xplane/analysis/planeanalysisdlg.h>
 #include <modules/xplane/controls/analysis3dctrls.h>
 #include <modules/xplane/controls/planeexplorer.h>
@@ -3877,6 +3878,14 @@ void MainFrame::on3dAnalysisSettings()
     Analysis3dSettings A3dDlg(this);
     A3dDlg.initDialog();
     A3dDlg.exec();
+}
+
+
+void MainFrame::onViscExtSettings()
+{
+    ViscExtDlg dlg(this);
+    dlg.initDialog();
+    dlg.exec();
 }
 
 

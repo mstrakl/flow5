@@ -58,6 +58,7 @@
 #include "../common/fixture.h"
 #include "cli.h"
 #include "cli_common.h"
+#include "stripcsv.h"
 #include "planediff.h"
 
 
@@ -373,6 +374,7 @@ class TestCli : public QObject
         void runPolarT7ThenModes();
         void runPolarValueRefusals();
         void runPolarRefusals();
+        void runPolarExtAndStripCsv();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -1233,6 +1235,68 @@ void TestCli::runPolarRefusals()
     // help
     QVERIFY(runCli({"run-polar", "--help"}).json["ok"].toBool());
     QVERIFY(runCli({"modes", "--help"}).json["ok"].toBool());
+}
+
+
+void TestCli::runPolarExtAndStripCsv()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QString out = path("ext.fl5");
+    QStringList base = {"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--range", "-2", "2", "4", "--save", out};
+
+    // refusals: usage errors naming the key or value, nothing written
+    CliRun r = runCli(base + QStringList{"--ext", "sweep=1,bogus=1"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("unknown key \"bogus\""), qPrintable(r.json["error"].toString()));
+    QVERIFY(!QFileInfo::exists(out));
+    r = runCli(base + QStringList{"--ext", "sweep=maybe"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("\"maybe\" for key \"sweep\""), qPrintable(r.json["error"].toString()));
+    r = runCli(base + QStringList{"--ext", "lesp_crit=-1"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY(!QFileInfo::exists(out));
+
+    // expected rows: one per (point, wing, strip), with the fixture's strip counts
+    int nStrips = 0;
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Test plane");
+        fixture::runT1Polar(pPlane, {2.0});
+        std::vector<PlaneOpp const*> popps = poppsOf("T1 polar");
+        QCOMPARE(int(popps.size()), 1);
+        for(int iw=0; iw<popps.front()->nWOpps(); iw++) nStrips += popps.front()->WOpp(iw).m_SpanDistrib.nStations();
+        globals::deleteObjects();
+    }
+    QVERIFY(nStrips>0);
+
+    // without --ext: no "ext" key, as before
+    QString strips = path("strips.csv");
+    r = runCli(base + QStringList{"--strip-csv", strips});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!r.json.contains("ext"));
+    QCOMPARE(r.json["strip_csv"].toString(), QFileInfo(strips).absoluteFilePath());
+
+    QStringList lines = QString::fromUtf8(fileBytes(strips)).split('\n', Qt::SkipEmptyParts);
+    QStringList const header = cli::stripCsvHeader("alpha_deg");
+    QCOMPARE(lines.at(0), header.join(','));
+    QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
+                                  "sweep_deg,re_normal,dclda2d,lesp,eta_t,flags"));
+    QCOMPARE(lines.size(), 1 + 2*nStrips);
+    QStringList row = lines.at(1).split(',');
+    QCOMPARE(row.size(), header.size());
+    QCOMPARE(row.at(0).toDouble(), -2.0);
+    QCOMPARE(row.at(2), QString("0"));
+    for(int c=header.indexOf("sweep_deg"); c<header.size(); c++)
+        QVERIFY2(row.at(c).isEmpty(), qPrintable(header.at(c)+" is not empty with the extensions off"));
+    QCOMPARE(lines.last().split(',').at(0).toDouble(), 2.0);
+
+    // with --ext the active options are echoed; the strip CSV is protected like the other outputs
+    r = runCli(base + QStringList{"--ext", "diag=1,lesp_crit=0.3", "--strip-csv", strips, "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY2(r.json["ext"].toString().contains("diag=1") && r.json["ext"].toString().contains("lesp_crit=0.3"), qPrintable(r.json["ext"].toString()));
+    r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "2", "--save", path("ext2.fl5"), "--strip-csv", strips});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("--force"));
 }
 
 

@@ -54,7 +54,9 @@ std::vector<std::string> PlaneOpp::s_POppVariables = { "Local lift coef.", "Loca
                                           "Strip force",
                                           "Bending moment",
                                           "aoa+ai+twist", "Effective aoa", "Induced angle",
-                                          "Virtual twist", "Circulation"};
+                                          "Virtual twist", "Circulation",
+                                          "Local sweep (deg)", "Reynolds normal to c/4", "2D dCl/dalpha (1/deg)",
+                                          "LESP", "Tail dyn. pressure ratio eta_t"}; // viscous extensions, StripExt (viscext.h)
 
 
 
@@ -103,7 +105,9 @@ void PlaneOpp::setVariableNames()
                        "Strip lift (" +Units::forceUnitLabel()+")",
                        "Bending moment (" +Units::momentUnitLabel()+")",
                        "aoa+ai+twist",  "Effective aoa",  "Induced angle",
-                       "Virtual twist",  "Circulation"};
+                       "Virtual twist",  "Circulation",
+                       "Local sweep (deg)", "Reynolds normal to c/4", "2D dCl/dalpha (1/deg)",
+                       "LESP", "Tail dyn. pressure ratio eta_t"}; // viscous extensions, StripExt (viscext.h)
 }
 
 

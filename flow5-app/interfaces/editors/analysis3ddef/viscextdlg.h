@@ -1,0 +1,84 @@
+/****************************************************************************
+
+    flow5 application
+    Copyright (C) 2025 André Deperrois
+
+    This file is part of flow5.
+
+    flow5 is free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License,
+    or (at your option) any later version.
+
+    flow5 is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty
+    of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+    See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with flow5.
+    If not, see <https://www.gnu.org/licenses/>.
+
+*****************************************************************************/
+
+#pragma once
+
+#include <QDialog>
+#include <QSettings>
+
+#include <api/viscext.h>
+
+class QAbstractButton;
+class QCheckBox;
+class QComboBox;
+class QDialogButtonBox;
+class QDoubleSpinBox;
+
+
+/**
+ * Settings of the opt-in viscous extensions (meta/doc/viscous_extensions.md).
+ * The options are application settings, not part of the analysis: they apply to the analyses started afterwards,
+ * through PlaneTask::s_ViscExt and LLTTask::defaultViscExt(). They are not stored in the project.
+ */
+class ViscExtDlg : public QDialog
+{
+    Q_OBJECT
+
+    public:
+        ViscExtDlg(QWidget *pParent);
+
+        /** fills the widgets with the current default options of the analyses */
+        void initDialog();
+
+        /** the options shown in the widgets */
+        ViscExtOptions options() const;
+        void setOptions(ViscExtOptions const &opts);
+
+        /** sets the default options of the plane analyses (panel/VLM and LLT) */
+        static void applyOptions(ViscExtOptions const &opts);
+        static ViscExtOptions const &currentOptions();
+
+        static void loadSettings(QSettings &settings);
+        static void saveSettings(QSettings &settings);
+
+    public slots:
+        void accept() override;
+
+    private slots:
+        void onButton(QAbstractButton *pButton);
+        void onEnableControls();
+
+    private:
+        void setupLayout();
+
+    private:
+        QCheckBox *m_pchSweep;
+        QComboBox *m_pcbDecamber;
+        QCheckBox *m_pchCaptureBL;
+        QCheckBox *m_pchTailWake, *m_pchTailWakeApply;
+        QCheckBox *m_pchStallDiag;
+        QDoubleSpinBox *m_pdsbLESPCrit;
+        QCheckBox *m_pchBodyBL;
+
+        QDialogButtonBox *m_pButtonBox;
+};

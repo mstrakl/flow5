@@ -130,6 +130,7 @@ HEADERS += \
     api/utils.h \
     api/vector2d.h \
     api/vector3d.h \
+    api/viscext.h \
     api/vortex.h \
     api/vorton.h \
     api/wingopp.h \
@@ -206,6 +207,7 @@ SOURCES += \
     objects3d/analysis3d/polar3d.cpp \
     objects3d/analysis3d/spandistribs.cpp \
     objects3d/analysis3d/stabderivatives.cpp \
+    objects3d/analysis3d/viscext.cpp \
     objects3d/analysis3d/wingopp.cpp \
     objects3d/globals/objects_global.cpp \
     objects3d/objects3d.cpp \

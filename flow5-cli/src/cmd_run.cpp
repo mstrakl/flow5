@@ -61,9 +61,11 @@
 #include <api/task3d.h>
 #include <api/trimesh.h>
 #include <api/vector3d.h>
+#include <api/viscext.h>
 #include <api/wingxfl.h>
 
 #include "cli_common.h"
+#include "stripcsv.h"
 
 namespace
 {
@@ -380,7 +382,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     ParsedArgs parsed;
-    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log"}, {"--force"}, parsed);
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv"}, {"--force"}, parsed);
     if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
     if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
     if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
@@ -393,6 +395,13 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         bool bOk = false;
         nThreads = parsed.options.value("--threads").toInt(&bOk);
         if(!bOk || nThreads<1 || nThreads>MAX_THREADS) err = QString("--threads must be an integer from 1 to %1 (found '%2')").arg(MAX_THREADS).arg(parsed.options.value("--threads"));
+    }
+    // viscous extensions: all off unless given; the library's default options (PlaneTask::s_ViscExt) are not used
+    ViscExtOptions viscExt;
+    if(err.isEmpty() && parsed.options.contains("--ext"))
+    {
+        std::string exterr;
+        if(!viscExt.fromKeyValues(parsed.options.value("--ext").toStdString(), exterr)) err = "--ext: " + QString::fromStdString(exterr);
     }
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
@@ -407,12 +416,13 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     QString savePath = parsed.options.value("--save");
     QString csvPath = parsed.options.value("--csv");
     QString logPath = parsed.options.value("--log");
+    QString stripCsvPath = parsed.options.value("--strip-csv");
 
     if(sameFile(projectPath, savePath))
         return fail(QString("--save %1 is the input project; the input is never modified, give another file").arg(savePath));
     if(QFileInfo::exists(savePath) && !parsed.hasFlag("--force"))
         return fail(QString("--save file %1 exists; use --force to overwrite it").arg(savePath));
-    for(QString const &outPath : {csvPath, logPath})
+    for(QString const &outPath : {csvPath, logPath, stripCsvPath})
     {
         if(outPath.isEmpty()) continue;
         if(sameFile(projectPath, outPath) || sameFile(savePath, outPath))
@@ -472,6 +482,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     Task3d::setCancelled(false);
     TriMesh::setCancelled(false);
     PlaneTask task;
+    task.setViscExt(viscExt);
     task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
     task.setObjects(pPlane, pPolar);
     task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
@@ -503,6 +514,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     QStringList csvRows;
     QStringList csvHeader;
     std::vector<double> storedKeys, droppedKeys;
+    std::vector<StripCsvPoint> stripPoints;
     int nStored = 0, nDropped = 0, nOutOfRange = 0;
     for(PlaneOpp *pOpp : stored)
     {
@@ -544,6 +556,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         csvRows.append(row.join(','));
         resultsJson.append(o);
         storedKeys.push_back(keyOf(*pOpp));
+        stripPoints.push_back({keyOf(*pOpp), pOpp});
         nStored++;
     }
 
@@ -580,6 +593,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     variable["meaning"] = var.meaning;
     r.json["variable"] = variable;
     r.json["viscous"] = pPolar->isViscous();
+    if(viscExt.anyActive()) r.json["ext"] = QString::fromStdString(viscExt.toString());
     r.json["units"] = UNITS_TEXT;
     r.json["conventions"] = CONVENTIONS_TEXT;
     QJsonArray reqJson;
@@ -630,6 +644,13 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         QString werr;
         if(!writeFileAtomic(csvPath, text.toUtf8(), werr)) return fail("could not write the CSV: "+werr);
         r.json["csv"] = QFileInfo(csvPath).absoluteFilePath();
+    }
+
+    if(!stripCsvPath.isEmpty())
+    {
+        QString werr;
+        if(!writeFileAtomic(stripCsvPath, stripCsvText(var.key, stripPoints).toUtf8(), werr)) return fail("could not write the strip CSV: "+werr);
+        r.json["strip_csv"] = QFileInfo(stripCsvPath).absoluteFilePath();
     }
 
     err = saveProjectAtomic(savePath);

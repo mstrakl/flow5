@@ -46,14 +46,29 @@ int LLTTask::s_IterLim = 100;
 int LLTTask::s_NLLTStations = 20;
 double LLTTask::s_RelaxMax = 20.0;
 double LLTTask::s_CvPrec = 0.01;
+ViscExtOptions LLTTask::s_ViscExt;
 
 
 LLTTask::LLTTask()
 {
+    m_ViscExt = s_ViscExt;
+
     m_pWing = nullptr;
     m_pPlPolar = nullptr;
 
     resetVariables();
+}
+
+
+ViscExtOptions const &LLTTask::defaultViscExt()
+{
+    return s_ViscExt;
+}
+
+
+void LLTTask::setDefaultViscExt(ViscExtOptions const &opts)
+{
+    s_ViscExt = opts;
 }
 
 

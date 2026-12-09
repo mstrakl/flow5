@@ -491,6 +491,10 @@ void XPlaneActions::makeActions()
     m_pAnalysis3dSettings->setShortcut(QKeySequence(Qt::ALT|Qt::Key_S));
     connect(m_pAnalysis3dSettings, SIGNAL(triggered()), m_pXPlane->s_pMainFrame, SLOT(on3dAnalysisSettings()));
 
+    m_pViscExtSettings = new QAction(tr("Viscous extensions..."), m_pXPlane);
+    m_pViscExtSettings->setStatusTip(tr("Opt-in viscous extensions of the plane analyses; all off = upstream flow5 behaviour"));
+    connect(m_pViscExtSettings, SIGNAL(triggered()), m_pXPlane->s_pMainFrame, SLOT(onViscExtSettings()));
+
     m_pShowPolarProps = new QAction(tr("Properties"), m_pXPlane);
     m_pShowPolarProps->setStatusTip(tr("Show the properties of the active polar"));
     m_pShowPolarProps->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Return));

@@ -58,6 +58,7 @@
 #include <interfaces/editors/analysis3ddef/extradragdlg.h>
 #include <interfaces/editors/analysis3ddef/t1234578polardlg.h>
 #include <interfaces/editors/analysis3ddef/t6polardlg.h>
+#include <interfaces/editors/analysis3ddef/viscextdlg.h>
 #include <interfaces/editors/analysis3ddef/wpolarautonamedlg.h>
 #include <interfaces/editors/analysisseldlg.h>
 #include <interfaces/editors/editplrdlg.h>
@@ -1217,6 +1218,25 @@ void XPlane::fillWOppCurve(PlanePolar const*pWPolar, PlaneOpp const *pPOpp, int 
             }
             break;
         }
+        // viscous extensions, StripExt (viscext.h): run-time results, no points unless an extension computed them
+        case 20:  // Local sweep, deg
+        case 21:  // Reynolds number normal to the c/4 line
+        case 22:  // 2D dCl/dalpha, 1/deg
+        case 23:  // LESP
+        case 24:  // Tail dynamic pressure ratio
+        {
+            std::vector<double> const &ext = iVar==20 ? SD.m_Ext.m_Sweep_deg
+                                           : iVar==21 ? SD.m_Ext.m_ReNormal
+                                           : iVar==22 ? SD.m_Ext.m_dClda2D
+                                           : iVar==23 ? SD.m_Ext.m_LESP
+                                           :            SD.m_Ext.m_EtaT;
+            if(int(ext.size())!=nstation) break;
+            for (int i=0; i<nstation; i++)
+            {
+                pCurve->appendPoint(SD.m_StripPos.at(i)*Units::mtoUnit(), ext.at(i));
+            }
+            break;
+        }
     }
 }
 
@@ -1561,6 +1581,7 @@ bool XPlane::loadSettings(QSettings &settings)
     AnalysisRangeTable::loadSettings(settings);
     T8RangeTable::loadSettings(settings);
     Analysis3dSettings::loadSettings(settings);
+    ViscExtDlg::loadSettings(settings);
     BatchPlaneDlg::loadSettings(settings);
     BatchXmlDlg::loadSettings(settings);
     CADExportDlg::loadSettings(settings);
@@ -1731,6 +1752,7 @@ bool XPlane::saveSettings(QSettings &settings)
     AnalysisRangeTable::saveSettings(settings);
     T8RangeTable::saveSettings(settings);
     Analysis3dSettings::saveSettings(settings);
+    ViscExtDlg::saveSettings(settings);
     BatchPlaneDlg::saveSettings(settings);
     BatchXmlDlg::saveSettings(settings);
     CADExportDlg::saveSettings(settings);

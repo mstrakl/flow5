@@ -39,6 +39,7 @@
 #include <api/api.h>
 #include <api/flow5-io.h>
 #include <api/foil.h>
+#include <api/llttask.h>
 #include <api/objects2d.h>
 #include <api/objects2d_globals.h>
 #include <api/objects3d.h>
@@ -47,6 +48,7 @@
 #include <api/planetask.h>
 #include <api/planexfl.h>
 #include <api/polar.h>
+#include <api/viscext.h>
 #include <api/xmlplanepolarreader.h>
 #include <api/xmlplanepolarwriter.h>
 #include <api/xmlpolarreader.h>
@@ -489,6 +491,15 @@ class TestFlow5Lib : public QObject
         void foilPolarXmlRoundTrip_data();
         void foilPolarXmlRoundTrip();
         void foilPolarXmlRefusals();
+        void viscExtDefaultsAreOff();
+        void viscExtKeyValuesRoundTrip();
+        void viscExtParsesEachKey_data();
+        void viscExtParsesEachKey();
+        void viscExtRefusals_data();
+        void viscExtRefusals();
+        void viscExtTaskCopiesTheDefaultAtConstruction();
+        void viscExtOffLeavesStripResultsEmpty();
+        void stripExtResizeAndFlags();
 };
 
 
@@ -984,6 +995,186 @@ void TestFlow5Lib::foilPolarXmlRefusals()
     QCOMPARE(read.Mach(), defaults.Mach());
     QCOMPARE(read.NCrit(), defaults.NCrit());
     QCOMPARE(read.XTripTop(), defaults.XTripTop());
+}
+
+
+void TestFlow5Lib::viscExtDefaultsAreOff()
+{
+    ViscExtOptions opts;
+    QVERIFY(!opts.anyActive());
+    QCOMPARE(opts.m_LESPCrit, 0.2);
+    QCOMPARE(opts.m_DecamberMode, 0);
+    QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());      // library default: upstream behaviour
+    QVERIFY(LLTTask::defaultViscExt()==ViscExtOptions());
+    PlaneTask task;
+    QVERIFY(!task.viscExt().anyActive());
+    LLTTask llt;
+    QVERIFY(!llt.viscExt().anyActive());
+}
+
+
+void TestFlow5Lib::viscExtKeyValuesRoundTrip()
+{
+    ViscExtOptions opts;
+    opts.m_bSweepCorrection  = true;
+    opts.m_bCaptureBL        = true;
+    opts.m_bTailWake         = true;
+    opts.m_bStallDiagnostics = true;
+    opts.m_LESPCrit          = 0.1234567;
+    opts.m_bBodyBL           = true;
+    QVERIFY(opts.anyActive());
+
+    ViscExtOptions read;
+    std::string err;
+    QVERIFY2(read.fromKeyValues(opts.toString(), err), err.c_str());
+    QVERIFY2(read==opts, read.toString().c_str());
+
+    // the default string reads back as the defaults
+    ViscExtOptions defaults;
+    QVERIFY(read.fromKeyValues(ViscExtOptions().toString(), err));
+    QVERIFY(read==defaults);
+
+    // an empty string changes nothing
+    QVERIFY(opts.fromKeyValues("", err));
+    QVERIFY(opts.m_bSweepCorrection);
+}
+
+
+void TestFlow5Lib::viscExtParsesEachKey_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("expected");  // toString() of the result, starting from the defaults
+    QString const off = QString::fromStdString(ViscExtOptions().toString());
+    QTest::newRow("sweep")          << "sweep=1"           << QString(off).replace("sweep=0", "sweep=1");
+    QTest::newRow("diag")           << "diag=true"         << QString(off).replace("diag=0", "diag=1");
+    QTest::newRow("bl")             << "bl=on"             << QString(off).replace(",bl=0", ",bl=1");  // not bodybl
+    QTest::newRow("tailwake")       << " tailwake = 1 "    << QString(off).replace("tailwake=0", "tailwake=1");
+    QTest::newRow("tailwake_apply") << "tailwake_apply=1"  << QString(off).replace("tailwake_apply=0", "tailwake_apply=1");
+    QTest::newRow("bodybl")         << "bodybl=1,"         << QString(off).replace("bodybl=0", "bodybl=1");
+    QTest::newRow("lesp_crit")      << "lesp_crit=0.35"    << QString(off).replace("lesp_crit=0.2", "lesp_crit=0.35");
+    QTest::newRow("decamber")       << "decamber=0"        << off;
+    QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
+}
+
+
+void TestFlow5Lib::viscExtParsesEachKey()
+{
+    QFETCH(QString, text);
+    QFETCH(QString, expected);
+    ViscExtOptions opts;
+    std::string err;
+    QVERIFY2(opts.fromKeyValues(text.toStdString(), err), err.c_str());
+    QCOMPARE(QString::fromStdString(opts.toString()), expected);
+}
+
+
+void TestFlow5Lib::viscExtRefusals_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("inMessage");  // the message names the faulty key or value
+    QTest::newRow("unknown key")     << "sweep=1,foo=1"   << "unknown key \"foo\"";
+    QTest::newRow("bad bool")        << "sweep=yes"       << "\"yes\" for key \"sweep\"";
+    QTest::newRow("no value")        << "diag"            << "\"diag\" is not of the form key=value";
+    QTest::newRow("empty item")      << "sweep=1,,diag=1" << "empty item";
+    QTest::newRow("lesp zero")       << "lesp_crit=0"     << "key \"lesp_crit\"";
+    QTest::newRow("lesp negative")   << "lesp_crit=-0.1"  << "key \"lesp_crit\"";
+    QTest::newRow("lesp nan")        << "lesp_crit=nan"   << "key \"lesp_crit\"";
+    QTest::newRow("lesp text")       << "lesp_crit=0.2x"  << "key \"lesp_crit\"";
+    QTest::newRow("decamber range")  << "decamber=1"      << "key \"decamber\"";
+    QTest::newRow("decamber text")   << "decamber=a"      << "key \"decamber\"";
+}
+
+
+void TestFlow5Lib::viscExtRefusals()
+{
+    QFETCH(QString, text);
+    QFETCH(QString, inMessage);
+    ViscExtOptions opts;
+    opts.m_bBodyBL = true;
+    ViscExtOptions const before = opts;
+    std::string err;
+    QVERIFY(!opts.fromKeyValues(text.toStdString(), err));
+    QVERIFY2(QString::fromStdString(err).contains(inMessage), err.c_str());
+    QVERIFY2(opts==before, "the options changed on error");
+}
+
+
+void TestFlow5Lib::viscExtTaskCopiesTheDefaultAtConstruction()
+{
+    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    ViscExtOptions on;
+    on.m_bSweepCorrection = true;
+
+    PlaneTask::s_ViscExt = on;
+    LLTTask::setDefaultViscExt(on);
+    PlaneTask task;
+    LLTTask llt;
+    PlaneTask::s_ViscExt = ViscExtOptions();          // a later change does not affect the tasks already made
+    LLTTask::setDefaultViscExt(ViscExtOptions());
+    QVERIFY(task.viscExt()==on);
+    QVERIFY(llt.viscExt()==on);
+
+    task.setViscExt(ViscExtOptions());
+    QVERIFY(!task.viscExt().anyActive());
+
+    PlaneTask::s_ViscExt = saved;
+    LLTTask::setDefaultViscExt(saved);
+}
+
+
+void TestFlow5Lib::viscExtOffLeavesStripResultsEmpty()
+{
+    // with the extensions off nothing is computed: no per-strip extension results, and the operating points are
+    // those of upstream (the CLI test and the evidence runs compare the numbers with the previous version)
+    QVERIFY(!PlaneTask::s_ViscExt.anyActive());
+    PlaneXfl *pPlane = fixture::makePlane("Test plane");
+    PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+    int nWOpps = 0;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+    {
+        PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+        if(!pPolar->hasPOpp(pPOpp)) continue;
+        for(int iw=0; iw<pPOpp->nWOpps(); iw++)
+        {
+            SpanDistribs const &sd = pPOpp->WOpp(iw).m_SpanDistrib;
+            QVERIFY(sd.nStations()>0);
+            QVERIFY(sd.m_Ext.isEmpty());
+            nWOpps++;
+        }
+    }
+    QVERIFY(nWOpps>0);
+
+    // copies carry the extension results
+    SpanDistribs sd;
+    sd.resizeResults(4);
+    sd.m_Ext.resize(4);
+    sd.m_Ext.m_LESP[2] = 0.3;
+    SpanDistribs copy = sd;
+    QCOMPARE(copy.m_Ext.size(), 4);
+    QCOMPARE(copy.m_Ext.m_LESP.at(2), 0.3);
+}
+
+
+void TestFlow5Lib::stripExtResizeAndFlags()
+{
+    StripExt ext;
+    QVERIFY(ext.isEmpty());
+    ext.resize(3);
+    QCOMPARE(ext.size(), 3);
+    QCOMPARE(int(ext.m_Sweep_deg.size()), 3);
+    QCOMPARE(int(ext.m_ReNormal.size()), 3);
+    QCOMPARE(int(ext.m_dClda2D.size()), 3);
+    QCOMPARE(int(ext.m_LESP.size()), 3);
+    QCOMPARE(int(ext.m_EtaT.size()), 3);
+    ext.setFlag(1, StripExt::Clamped);
+    ext.setFlag(1, StripExt::LEStall);
+    QVERIFY(ext.hasFlag(1, StripExt::Clamped));
+    QVERIFY(ext.hasFlag(1, StripExt::LEStall));
+    QVERIFY(!ext.hasFlag(1, StripExt::StallCell));
+    QVERIFY(!ext.hasFlag(0, StripExt::Clamped));
+    QCOMPARE(ext.m_Flags.at(1), 5);
+    ext.clear();
+    QVERIFY(ext.isEmpty());
 }
 
 

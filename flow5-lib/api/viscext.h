@@ -1,0 +1,131 @@
+/****************************************************************************
+ *
+ * 	flow5 application
+ *
+ * 	Copyright (C) 2025 André Deperrois
+ *
+ *
+    This file is part of flow5.
+
+    flow5 is free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License,
+    or (at your option) any later version.
+
+    flow5 is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty
+    of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+    See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with flow5.
+    If not, see <https://www.gnu.org/licenses/>.
+
+ *
+ *****************************************************************************/
+
+
+/**
+ * Opt-in viscous extensions (Axis fork).
+ * The options are not part of the analysis definition: they are not stored in the .fl5 project nor in the polar XML.
+ * They are set by the GUI (Analysis menu, "Viscous extensions...", persisted in the application settings) or by the
+ * CLI (run-polar --ext). With all options off, the results are those of upstream flow5.
+ * See meta/doc/viscous_extensions.md.
+ */
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <fl5lib_global.h>
+
+
+struct FL5LIB_EXPORT ViscExtOptions
+{
+    public:
+        /** true if at least one extension changes or adds to the results; m_LESPCrit alone is a parameter, not an extension */
+        bool anyActive() const;
+
+        /** @returns all options as "key=value,key=value,..." with the keys accepted by fromKeyValues, in a fixed order */
+        std::string toString() const;
+
+        /**
+         * Sets the options listed in a "key=value,key=value,..." string; options not listed keep their value.
+         * Boolean values: 1/0, true/false, on/off. Spaces around keys and values are ignored. An empty string changes nothing.
+         * @param keyvalues the string to parse
+         * @param error set with a message naming the key, the value and the allowed values if the string is invalid
+         * @returns false if a key is unknown or a value is invalid; the options are then left unchanged.
+         */
+        bool fromKeyValues(std::string const &keyvalues, std::string &error);
+
+        bool operator==(ViscExtOptions const &other) const = default;
+
+    public:
+        // Each idea item keeps its fields in its own block. To add an option: add the field to the block of its item,
+        // then add its key to toString(), fromKeyValues() and, if it changes results, anyActive() in viscext.cpp.
+
+        // item 1: sweep correction (simple sweep theory on the strips' 2D polar lookups)
+        bool m_bSweepCorrection = false;    /**< key "sweep" */
+
+        // item 2: decambering
+        int m_DecamberMode = 0;             /**< key "decamber"; 0 = upstream virtual twist loop */
+        static constexpr int s_DecamberModeMax = 0; /**< the largest implemented decambering mode */
+
+        // item 3: Ncrit/Tu band
+        // (no fields yet)
+
+        // item 4: boundary layer capture and visualisation
+        bool m_bCaptureBL = false;          /**< key "bl" */
+
+        // item 5: wing wake at the tail
+        bool m_bTailWake = false;           /**< key "tailwake": compute the tail dynamic pressure ratio eta_t, output only */
+        bool m_bTailWakeApply = false;      /**< key "tailwake_apply": apply eta_t to the tail's forces */
+
+        // item 6: stall diagnostics
+        bool m_bStallDiagnostics = false;   /**< key "diag" */
+        double m_LESPCrit = 0.2;            /**< key "lesp_crit": critical leading edge suction parameter, dimensionless, > 0 */
+
+        // item 8: propeller slipstream
+        // (no fields yet)
+
+        // item 9: body boundary layer
+        bool m_bBodyBL = false;             /**< key "bodybl" */
+};
+
+
+/**
+ * Run-time per-strip results of the viscous extensions; not serialized.
+ * Empty unless an extension has filled it; a filled StripExt has the size of the span distribution it belongs to.
+ */
+struct FL5LIB_EXPORT StripExt
+{
+    public:
+        /** bitmask values of m_Flags */
+        enum StripFlag
+        {
+            Clamped        = 1,  /**< the 2D polar lookup was clamped to the polar mesh's envelope */
+            StallCell      = 2,  /**< the strip is part of a stall cell */
+            LEStall        = 4,  /**< the leading edge suction parameter exceeds the critical value */
+            SweepCorrected = 8,  /**< the sweep correction was applied */
+            BLCaptured     = 16  /**< boundary layer data was captured for the strip */
+        };
+
+    public:
+        /** resizes all arrays to n strips and sets all values to zero */
+        void resize(int n);
+        void clear();
+        bool isEmpty() const {return m_Flags.empty();}
+        int size() const {return int(m_Flags.size());}
+
+        bool hasFlag(int m, StripFlag flag) const {return (m_Flags.at(m) & flag) != 0;}
+        void setFlag(int m, StripFlag flag) {m_Flags[m] |= flag;}
+
+    public:
+        std::vector<double> m_Sweep_deg;    /**< local quarter-chord sweep angle, in degrees */
+        std::vector<double> m_ReNormal;     /**< Reynolds number normal to the quarter-chord line, dimensionless */
+        std::vector<double> m_dClda2D;      /**< local slope of the 2D polar dCl/dalpha, in 1/degree */
+        std::vector<double> m_LESP;         /**< leading edge suction parameter, dimensionless */
+        std::vector<double> m_EtaT;         /**< tail dynamic pressure ratio q_local/q_inf, dimensionless; not computed yet */
+        std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
+};

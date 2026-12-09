@@ -30,3 +30,5 @@ API_examples/PlaneRun6/.qtcreator/*
 /build/
 # agent worktrees (Claude Code)
 /.claude/worktrees/
+# results of evidence and validation runs
+/results/

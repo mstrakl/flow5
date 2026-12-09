@@ -83,6 +83,7 @@ class XPlaneActions : public QObject
         QAction *m_pWPolarNameAct;
 
         QAction *m_pShowAnalysisWindow, *m_pAnalysis3dSettings;
+        QAction *m_pViscExtSettings;
         QAction *m_pShowTargetCurve;
         QAction *m_pExporttoAVL;
         QAction *m_pExporttoSTL, *m_pExportMeshtoSTL;

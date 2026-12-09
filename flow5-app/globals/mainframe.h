@@ -180,6 +180,7 @@ class MainFrame : public QMainWindow
         void aboutFlow5();
         void aboutQt();
         void on3dAnalysisSettings();
+        void onViscExtSettings();
         bool onCloseProject();
         void onCopyCurGraphData();
         void onCredits();

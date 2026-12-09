@@ -3,7 +3,8 @@
 INCLUDEPATH += $$PWD
 
 HEADERS += $$PWD/cli.h \
-           $$PWD/cli_common.h
+           $$PWD/cli_common.h \
+           $$PWD/stripcsv.h
 
 SOURCES += $$PWD/cli.cpp \
            $$PWD/cli_common.cpp \
@@ -12,4 +13,5 @@ SOURCES += $$PWD/cli.cpp \
            $$PWD/cmd_modes.cpp \
            $$PWD/cmd_plane.cpp \
            $$PWD/cmd_polar.cpp \
-           $$PWD/cmd_run.cpp
+           $$PWD/cmd_run.cpp \
+           $$PWD/stripcsv.cpp

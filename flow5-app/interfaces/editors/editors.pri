@@ -28,6 +28,7 @@ HEADERS += \
     $$PWD/analysis3ddef/planepolardlg.h \
     $$PWD/analysis3ddef/polar3ddlg.h \
     $$PWD/analysis3ddef/t6polardlg.h \
+    $$PWD/analysis3ddef/viscextdlg.h \
     $$PWD/analysis3ddef/wpolarautonamedlg.h \
     $$PWD/boatedit/boatdlg.h \
     $$PWD/boatedit/edgesplitdlg.h \
@@ -110,6 +111,7 @@ SOURCES += \
     $$PWD/analysis3ddef/planepolardlg.cpp \
     $$PWD/analysis3ddef/polar3ddlg.cpp \
     $$PWD/analysis3ddef/t6polardlg.cpp \
+    $$PWD/analysis3ddef/viscextdlg.cpp \
     $$PWD/analysis3ddef/wpolarautonamedlg.cpp \
     $$PWD/analysisseldlg.cpp \
     $$PWD/boatedit/boatdlg.cpp \

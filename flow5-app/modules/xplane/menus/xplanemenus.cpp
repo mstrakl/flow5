@@ -635,6 +635,7 @@ void XPlaneMenus::createMainBarMenus()
         }
         m_pXPlaneAnalysisMenu->addSeparator();
         m_pXPlaneAnalysisMenu->addAction(pActions->m_pAnalysis3dSettings);
+        m_pXPlaneAnalysisMenu->addAction(pActions->m_pViscExtSettings);
     }
 }
 
