@@ -131,6 +131,7 @@ HEADERS += \
     api/utils.h \
     api/vector2d.h \
     api/vector3d.h \
+    api/sweepcorrection.h \
     api/viscext.h \
     api/vortex.h \
     api/vorton.h \
@@ -208,6 +209,7 @@ SOURCES += \
     objects3d/analysis3d/planepolarnamemaker.cpp \
     objects3d/analysis3d/polar3d.cpp \
     objects3d/analysis3d/spandistribs.cpp \
+    objects3d/analysis3d/sweepcorrection.cpp \
     objects3d/analysis3d/stabderivatives.cpp \
     objects3d/analysis3d/viscext.cpp \
     objects3d/analysis3d/wingopp.cpp \

@@ -51,6 +51,7 @@
 #include <api/planepolar.h>
 #include <api/planexfl.h>
 #include <api/serialization.h>
+#include <api/viscext.h>
 #include <api/xmlplanepolarreader.h>
 #include <api/xmlplanepolarwriter.h>
 #include <api/xmlplanewriter.h>
@@ -375,6 +376,7 @@ class TestCli : public QObject
         void runPolarValueRefusals();
         void runPolarRefusals();
         void runPolarExtAndStripCsv();
+        void runPolarSweepViscous();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -1297,6 +1299,46 @@ void TestCli::runPolarExtAndStripCsv()
     r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "2", "--save", path("ext2.fl5"), "--strip-csv", strips});
     QCOMPARE(r.code, cli::EXIT_FAILED);
     QVERIFY(r.json["error"].toString().contains("--force"));
+}
+
+
+void TestCli::runPolarSweepViscous()
+{
+    // needs a viscous project with foil polars: a copy of EvisMk2_v0.43.fl5, given by FLOW5_TEST_EVIS (not part of the repository)
+    QString evis = qEnvironmentVariable("FLOW5_TEST_EVIS");
+    if(evis.isEmpty() || !QFileInfo(evis).isFile()) QSKIP("set FLOW5_TEST_EVIS to a copy of EvisMk2_v0.43.fl5");
+    QStringList base = {"run-polar", evis, "--plane", "Evis_Mk2_0.41", "--polar", "T2-TriUniform-ThinSurf", "--values", "0,4"};
+
+    QString csvOff = path("sweep_off.csv"), csvOn = path("sweep_on.csv");
+    QString stripsOn = path("sweep_strips_on.csv"), stripsOff = path("sweep_strips_off.csv");
+    CliRun rOff = runCli(base + QStringList{"--save", path("sweep_off.fl5"), "--csv", csvOff, "--strip-csv", stripsOff});
+    QVERIFY2(rOff.json["ok"].toBool(), qPrintable(rOff.err));
+    CliRun rOn = runCli(base + QStringList{"--save", path("sweep_on.fl5"), "--csv", csvOn, "--strip-csv", stripsOn, "--ext", "sweep=1"});
+    QVERIFY2(rOn.json["ok"].toBool(), qPrintable(rOn.err));
+    QVERIFY(rOn.json["ext"].toString().contains("sweep=1"));
+
+    // sweep off: extension columns empty
+    QStringList header = cli::stripCsvHeader("alpha_deg");
+    int const iSweep = header.indexOf("sweep_deg"), iReN = header.indexOf("re_normal"), iFlags = header.indexOf("flags"), iRe = header.indexOf("Re");
+    for(QString const &line : QString::fromUtf8(fileBytes(stripsOff)).split('\n', Qt::SkipEmptyParts).mid(1))
+        QVERIFY(line.split(',').at(iSweep).isEmpty());
+
+    // sweep on: finite values everywhere, Re_n = Re cos(L), flag 8 on the strips with sweep
+    int nSwept = 0, nRows = 0;
+    for(QString const &line : QString::fromUtf8(fileBytes(stripsOn)).split('\n', Qt::SkipEmptyParts).mid(1))
+    {
+        QStringList f = line.split(',');
+        bool bOk1(false), bOk2(false), bOk3(false);
+        double sweep = f.at(iSweep).toDouble(&bOk1), reN = f.at(iReN).toDouble(&bOk2), re = f.at(iRe).toDouble(&bOk3);
+        QVERIFY2(bOk1 && bOk2 && bOk3 && std::isfinite(sweep) && std::isfinite(reN), qPrintable(line));
+        QVERIFY2(std::fabs(reN - re*std::cos(sweep*3.14159265358979323846/180.0)) < 1.0e-6*re, qPrintable(line));
+        if(std::fabs(sweep)>1.0e-4) {nSwept++; QVERIFY(f.at(iFlags).toInt() & StripExt::SweepCorrected);}
+        else                        QVERIFY(!(f.at(iFlags).toInt() & StripExt::SweepCorrected));
+        nRows++;
+    }
+    QVERIFY(nRows>0);
+    QVERIFY(nSwept>0);
+    QVERIFY(QFileInfo(csvOn).size()>0);
 }
 
 

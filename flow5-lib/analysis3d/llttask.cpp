@@ -39,6 +39,7 @@
 #include <planepolar.h>
 #include <planexfl.h>
 #include <polar.h>
+#include <sweepcorrection.h>
 #include <units.h>
 #include <wingxfl.h>
 
@@ -172,6 +173,29 @@ void LLTTask::initializeVelocity(double alpha, double &QInf)
 }
 
 
+/**
+ * 2D polar lookup at station k; with the sweep correction active at the station, the lookup is made for the section normal to the
+ * quarter-chord line (Re_n, alpha_n) and the lift coefficient is converted back; Cd, XTr, Cm and XCp are those of the normal section.
+ * ASSUMPTION: Cm and XCp of the normal section are used unscaled, see meta/doc/viscous_extensions.md section 1.
+ */
+double LLTTask::lookup(Polar::enumPolarVariable var, Foil const *pFoil0, Foil const *pFoil1, int k, double alpha_deg, double tau, bool &bOutRe, bool &bOutAlpha) const
+{
+    if(m_SweepSec.empty() || !m_SweepSec.at(k).m_bActive)
+    {
+        return Objects2d::getPlrPointFromAlpha(var, pFoil0, pFoil1, m_Re.at(k), alpha_deg, tau, bOutRe, bOutAlpha);
+    }
+
+    sweepcorrection::SweepSection const &sec = m_SweepSec.at(k);
+    double Re_n = sec.normalRe(m_Re.at(k));
+    double alpha0 = Objects2d::getZeroLiftAngle(pFoil0, pFoil1, m_Re.at(k), tau);
+    double alpha0n = Objects2d::getZeroLiftAngle(pFoil0, pFoil1, Re_n, tau);
+    double alpha_n = sec.normalAlpha(alpha_deg, alpha0, alpha0n);
+    double value = Objects2d::getPlrPointFromAlpha(var, pFoil0, pFoil1, Re_n, alpha_n, tau, bOutRe, bOutAlpha);
+    if(var==Polar::CL) value = sec.liftFromNormal(value);
+    return value;
+}
+
+
 double LLTTask::Eta(int m) const
 {
     return PI/2.0/double(s_NLLTStations) * sin(double(m)*PI/double(s_NLLTStations));
@@ -230,29 +254,29 @@ bool LLTTask::computeWing(double QInf, double Alpha, std::string &ErrMessage)
         yob   = cos(double(m)*PI/double(s_NLLTStations));
         m_pWing->getFoils(&pFoil0, &pFoil1, yob*m_pWing->planformSpan()/2.0, tau);
 
-        m_Cl[m]     = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
+        m_Cl[m]     = lookup(Polar::CL, pFoil0, pFoil1, m, Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
         if(bOutRe) bPointOutRe = true;
         if(bError) bPointOutAlpha = true;
 
-        m_PCd[m]    = Objects2d::getPlrPointFromAlpha(Polar::CD, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
+        m_PCd[m]    = lookup(Polar::CD, pFoil0, pFoil1, m, Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
         if(bOutRe) bPointOutRe = true;
         if(bError) bPointOutAlpha = true;
 
         m_ICd[m]    = -m_Cl[m] * (m_Ai[m]* PI/180.0);
 
-        m_XTrTop[m] = Objects2d::getPlrPointFromAlpha(Polar::XTRTOP, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m] + m_Twist[m], tau, bOutRe, bError);
+        m_XTrTop[m] = lookup(Polar::XTRTOP, pFoil0, pFoil1, m, Alpha+m_Ai[m] + m_Twist[m], tau, bOutRe, bError);
         if(bOutRe) bPointOutRe = true;
         if(bError) bPointOutAlpha = true;
 
-        m_XTrBot[m] = Objects2d::getPlrPointFromAlpha(Polar::XTRBOT, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
+        m_XTrBot[m] = lookup(Polar::XTRBOT, pFoil0, pFoil1, m, Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
         if(bOutRe) bPointOutRe = true;
         if(bError) bPointOutAlpha = true;
 
-        m_CmAirf[m] = Objects2d::getPlrPointFromAlpha(Polar::CM, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
+        m_CmAirf[m] = lookup(Polar::CM, pFoil0, pFoil1, m, Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
         if(bOutRe) bPointOutRe = true;
         if(bError) bPointOutAlpha = true;
 
-        m_XCPSpanRel[m] = Objects2d::getPlrPointFromAlpha(Polar::XCP, pFoil0, pFoil1, m_Re[m], Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
+        m_XCPSpanRel[m] = lookup(Polar::XCP, pFoil0, pFoil1, m, Alpha+m_Ai[m]+m_Twist[m], tau, bOutRe, bError);
 
         if(fabs(m_XCPSpanRel[m])<0.000001)
         {
@@ -517,7 +541,7 @@ bool LLTTask::iterate(double &QInf, double Alpha, int &iter)
         {
             double yob = cos(double(k)*PI/double(s_NLLTStations));
             m_pWing->getFoils(&pFoil0, &pFoil1, yob*m_pWing->planformSpan()/2.0, tau);
-            m_Cl[k] = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, m_Re.at(k), Alpha + m_Ai.at(k)+ m_Twist.at(k), tau, bOutRe, bOutAlpha);
+            m_Cl[k] = lookup(Polar::CL, pFoil0, pFoil1, k, Alpha + m_Ai.at(k)+ m_Twist.at(k), tau, bOutRe, bOutAlpha);
 //            if(bOutRe || bOutAlpha) return false;
 
             if (m_pPlPolar->isFixedLiftPolar())
@@ -543,7 +567,7 @@ bool LLTTask::iterate(double &QInf, double Alpha, int &iter)
 
                 double yob = cos(double(k)*PI/double(s_NLLTStations));
                 m_pWing->getFoils(&pFoil0, &pFoil1, yob*m_pWing->planformSpan()/2.0, tau);
-                m_Cl[k] = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, m_Re.at(k), Alpha + m_Ai.at(k)+ m_Twist.at(k), tau, bOutRe, bOutAlpha);
+                m_Cl[k] = lookup(Polar::CL, pFoil0, pFoil1, k, Alpha + m_Ai.at(k)+ m_Twist.at(k), tau, bOutRe, bOutAlpha);
                 if(bOutRe || bOutAlpha) return false;
             }
         }
@@ -589,6 +613,25 @@ void LLTTask::initializeGeom()
         double dy = (yjp-yj)/2.0 + (yj-yjm)/2.0;
 
         m_StripArea[j] = m_Chord[j]*dy;//m2
+    }
+
+    m_SweepSec.clear();
+    if(m_ViscExt.m_bSweepCorrection)
+    {
+        // local c/4 sweep from the LLT stations' offsets and chords, Lambda = atan(d(offset + c/4)/dy)
+        m_SweepSec.resize(s_NLLTStations+1);
+        std::string sweepLog;
+        for(int j=1; j<s_NLLTStations; j++)
+        {
+            double rawSweep_deg = sweepcorrection::lltSweep_deg(m_SpanPos, m_Chord, m_Offset, j);
+            m_SweepSec[j] = sweepcorrection::makeSection(rawSweep_deg);
+            if(m_SweepSec.at(j).m_bClamped)
+            {
+                sweepLog += std::format("       Span pos = {:9.2f} ", m_SpanPos.at(j)*Units::mtoUnit()) + Units::lengthUnitLabel()
+                            + ": " + m_SweepSec.at(j).clampMessage(rawSweep_deg) + "\n";
+            }
+        }
+        if(!sweepLog.empty()) traceStdLog(sweepLog);
     }
 }
 
@@ -644,7 +687,7 @@ bool LLTTask::alphaLoop()
         {
             yob   = cos(k*PI/s_NLLTStations);
             m_pWing->getFoils(&pFoil0, &pFoil1, yob*m_pWing->planformSpan()/2.0, tau);
-            m_Cl[k] = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, m_Re[k], alpha + m_Ai[k] + m_Twist[k], tau, bOutRe, bError);
+            m_Cl[k] = lookup(Polar::CL, pFoil0, pFoil1, k, alpha + m_Ai[k] + m_Twist[k], tau, bOutRe, bError);
         }
 
         strange = "Calculating " + ALPHAstr + std::format(" = {:5.2f}", alpha) + DEGstr + "...";
@@ -868,6 +911,11 @@ PlaneOpp* LLTTask::createPlaneOpp(double QInf, double Alpha, bool bWingOut)
         maindist.m_Twist[l]         =  m_Twist.at(ll);
         maindist.m_XTrTop[l]        =  m_XTrTop.at(ll);
         maindist.m_XTrBot[l]        =  m_XTrBot.at(ll);
+        if(!m_SweepSec.empty())
+        {
+            if(maindist.m_Ext.size()!=nStation) maindist.m_Ext.resize(nStation);
+            sweepcorrection::fillStripExt(maindist.m_Ext, l, m_SweepSec.at(ll), m_Re.at(ll));
+        }
         maindist.m_BendingMoment[l] =  m_BendingMoment.at(ll);
         maindist.m_F[l].set( 0,0,qDyn*m_StripArea.at(ll)*m_Cl.at(ll));
         maindist.m_Vd[l].set(0,0,QInf*tan(m_Ai[ll]*PI/180.0));

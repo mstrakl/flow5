@@ -34,6 +34,8 @@
 #include <vector3d.h>
 #include <spandistribs.h>
 #include <viscext.h>
+#include <polar.h>
+#include <sweepcorrection.h>
 
 
 
@@ -122,6 +124,7 @@ class LLTTask : public Task3d
         double alphaInduced(int k) const;
         double Beta(int m, int k) const;
         double Eta(int m) const;
+        double lookup(Polar::enumPolarVariable var, Foil const *pFoil0, Foil const *pFoil1, int k, double alpha_deg, double tau, bool &bOutRe, bool &bOutAlpha) const;
         bool computeWing(double QInf, double Alpha, std::string &ErrMessage);
         void initializeVelocity(double alpha, double &QInf);
         bool iterate(double &QInf, double const Alpha, int &iter);
@@ -180,6 +183,7 @@ class LLTTask : public Task3d
 
         SpanDistribs m_SpanDistribs;
 
+        std::vector<sweepcorrection::SweepSection> m_SweepSec;   /**< sweep correction at the LLT stations 0..N; empty unless the option is active */
         ViscExtOptions m_ViscExt;                    /**< the viscous extension options of this run, copied from s_ViscExt at construction */
 
 

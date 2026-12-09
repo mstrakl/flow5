@@ -51,6 +51,8 @@
 #include <api/wingxfl.h>
 #include <api/polar.h>
 #include <api/viscext.h>
+#include <api/sweepcorrection.h>
+#include <api/surface.h>
 #include <api/xmlplanepolarreader.h>
 #include <api/xmlplanepolarwriter.h>
 #include <api/xmlpolarreader.h>
@@ -475,6 +477,10 @@ class TestFlow5Lib : public QObject
         void deletePlaneLeavesNoOrphanPolars();
         void replacingAPlaneKeepsItsPolarsEmptied();
         void projectRoundTrip();
+        void sweepSectionIdentityAndKnownValues();
+        void sweepClampIsFlagged();
+        void sweepAngleOfSurfaceStrips();
+        void sweepAngleOfLLTStations();
         void analysisIsDeterministic();
         void readFoilFileSelig();
         void readFoilFileReversedLoadsLikeNormal();
@@ -1320,6 +1326,104 @@ void TestFlow5Lib::stripExtResizeAndFlags()
     QCOMPARE(ext.m_Flags.at(1), 5);
     ext.clear();
     QVERIFY(ext.isEmpty());
+}
+
+
+void TestFlow5Lib::sweepSectionIdentityAndKnownValues()
+{
+    // zero (or below 1e-6 rad) sweep: inactive, exact identity
+    for(double sweep_deg : {0.0, 5.0e-7*180.0/PI})
+    {
+        sweepcorrection::SweepSection sec = sweepcorrection::makeSection(sweep_deg);
+        QVERIFY(!sec.m_bActive);
+        QCOMPARE(sec.normalRe(123456.789), 123456.789);
+        QCOMPARE(sec.normalCl(0.731), 0.731);
+        QCOMPARE(sec.normalAlpha(3.3, -1.2, -1.5), 3.3);
+        QCOMPARE(sec.liftFromNormal(0.731), 0.731);
+    }
+    QVERIFY(!sweepcorrection::makeSection(std::nan("")).m_bActive);
+
+    // 30 degrees, either sign: cos = sqrt(3)/2
+    double const c = std::sqrt(3.0)/2.0;
+    for(double sweep_deg : {30.0, -30.0})
+    {
+        sweepcorrection::SweepSection sec = sweepcorrection::makeSection(sweep_deg);
+        QVERIFY(sec.m_bActive && !sec.m_bClamped);
+        QVERIFY(std::fabs(sec.normalRe(200000.0) - 200000.0*c) < 1.0e-6);
+        QVERIFY(std::fabs(sec.normalCl(0.6) - 0.6/(c*c)) < 1.0e-12);   // 0.8
+        QVERIFY(std::fabs(sec.liftFromNormal(sec.normalCl(0.6)) - 0.6) < 1.0e-12);
+        QVERIFY(std::fabs(sec.normalAlpha(4.0, -2.0, -2.5) - (-2.5 + 6.0/c)) < 1.0e-12);
+        // linear range: swept inviscid slope 2 pi cos(L), the correction is the identity on the lift coefficient
+        double Cl = 0.5;
+        double alphaN = sec.normalAlpha(-2.0 + sec.angleFromLift_deg(Cl), -2.0, -2.0);
+        double ClN = 2.0*PI*(alphaN+2.0)*PI/180.0;
+        QVERIFY(std::fabs(sec.liftFromNormal(ClN) - Cl) < 1.0e-12);
+    }
+}
+
+
+void TestFlow5Lib::sweepClampIsFlagged()
+{
+    sweepcorrection::SweepSection sec = sweepcorrection::makeSection(75.0);
+    QVERIFY(sec.m_bActive && sec.m_bClamped);
+    QCOMPARE(sec.m_Sweep_deg, sweepcorrection::MAX_SWEEP_DEG);
+    QVERIFY(std::fabs(sec.m_CosL - 0.5) < 1.0e-12);
+    QVERIFY(!sec.clampMessage(75.0).empty());
+    QCOMPARE(sweepcorrection::makeSection(-75.0).m_Sweep_deg, -sweepcorrection::MAX_SWEEP_DEG);
+    QVERIFY(!sweepcorrection::makeSection(59.0).m_bClamped);
+
+    StripExt ext;
+    ext.resize(2);
+    sweepcorrection::fillStripExt(ext, 1, sec, 100000.0);
+    QVERIFY(ext.hasFlag(1, StripExt::SweepCorrected) && ext.hasFlag(1, StripExt::Clamped));
+    QVERIFY(std::fabs(ext.m_ReNormal.at(1)-50000.0) < 1.0e-9);
+    QVERIFY(ext.m_Flags.at(0)==0);
+}
+
+
+void TestFlow5Lib::sweepAngleOfSurfaceStrips()
+{
+    PlaneXfl *pPlane = fixture::makePlane("Sweep plane");
+    WingXfl *pWing = pPlane->wing(0);
+    QVERIFY(pWing->nSurfaces()>0);
+    for(int js=0; js<pWing->nSurfaces(); js++)
+    {
+        Surface const &surf = pWing->surface(js);
+        // the c/4 line of a surface is straight: all its strips have the sweep of the line between the c/4 points of its sides
+        Vector3d c4A = surf.LA()*0.75 + surf.TA()*0.25;
+        Vector3d c4B = surf.LB()*0.75 + surf.TB()*0.25;
+        double expected = sweepcorrection::sweepBetween_deg(c4A, c4B);
+        for(int k=0; k<surf.NYPanels(); k++)
+        {
+            double sweep = sweepcorrection::stripSweep_deg(surf, k);
+            QVERIFY(std::isfinite(sweep));
+            QVERIFY2(std::fabs(std::fabs(sweep)-std::fabs(expected))<1.0e-3, qPrintable(QString("surface %1 strip %2: %3 vs %4").arg(js).arg(k).arg(sweep).arg(expected)));
+        }
+    }
+
+    // known geometry: dx = tan(30 deg) * span, span measured in the y-z plane (dihedral does not count)
+    double span = std::hypot(1.0, 0.5);
+    QVERIFY(std::fabs(sweepcorrection::sweepBetween_deg(Vector3d(0,0,0), Vector3d(std::tan(PI/6.0)*span, 1.0, 0.5)) - 30.0) < 1.0e-9);
+    QVERIFY(std::fabs(sweepcorrection::sweepBetween_deg(Vector3d(0,0,0), Vector3d(-0.1, 1.0, 0.0)) + std::atan(0.1)*180.0/PI) < 1.0e-9); // forward sweep < 0
+}
+
+
+void TestFlow5Lib::sweepAngleOfLLTStations()
+{
+    // stations y = cos(k pi/N) b/2, c/4 line swept 30 deg aft on both sides: leading edge x = tan(30) |y| - c/4
+    int const N = 10;
+    double const b = 2.0, chord = 0.2;
+    std::vector<double> y(N+1), c(N+1, chord), off(N+1);
+    for(int k=0; k<=N; k++)
+    {
+        y[k] = b/2.0*std::cos(k*PI/N);
+        off[k] = std::tan(PI/6.0)*std::fabs(y[k]) - 0.25*chord;
+    }
+    for(int k : {1, 2, 3, 7, 8, 9})
+        QVERIFY2(std::fabs(sweepcorrection::lltSweep_deg(y, c, off, k)-30.0)<1.0e-9, qPrintable(QString::number(k)));
+    std::vector<double> off0(N+1, 0.0);
+    std::vector<double> c0(N+1, 0.0);
+    QCOMPARE(sweepcorrection::lltSweep_deg(y, c0, off0, 2), 0.0);
 }
 
 

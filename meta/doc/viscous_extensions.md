@@ -47,7 +47,75 @@ bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 
 
 ## 1 Sweep correction
 
-Planned.
+Option `sweep` (CLI `--ext sweep=1`; GUI *Viscous extensions...*). Off: upstream results, bit for bit.
+
+The 2D polar lookups of a strip are made for the section normal to the strip's quarter-chord line (simple sweep theory),
+so that swept wings (flying wings, sailplanes) are not looked up as if they were unswept.
+
+### Definitions (owner-approved 2026-12-09)
+
+- **Lambda**: local quarter-chord sweep of the strip: angle between the strip's c/4 line and the spanwise direction,
+  measured in the plane containing x and the spanwise direction (the segment is projected on that plane, so dihedral does
+  not count as sweep). Positive aft. The corrections use |Lambda|.
+  - VLM/panel strips: c/4 points at the strip's two sides (from the surface corner points, `Surface::getPanel`);
+    spanwise direction = the y-z direction of that segment.
+  - LLT: between the neighbouring LLT stations, Lambda = atan(d(offset + c/4)/dy) (central difference, one-sided at
+    the outermost stations). The LLT works on the planform, there is no dihedral.
+- Streamwise chord c and streamwise Re = QInf c / nu are kept for everything that is not a polar lookup (`SpanDistribs::m_Re`
+  stays the streamwise Re).
+- Normal section: Re_n = Re cos(L); Cl_n = Cl / cos^2(L) (Cl-driven lookups); alpha_n = alpha_0n + (alpha - alpha_0) / cos(L)
+  (alpha-driven lookups; alpha_0n is the zero-lift angle at Re_n); back-conversion Cl = Cl_n cos^2(L).
+- Cd = Cd_n (profile drag unscaled), XTrTop/XTrBot = values of the normal section. See the alternatives below.
+- |Lambda| < 1e-6 rad: the code path is skipped, the lookup is the uncorrected one (identity, no floating noise).
+- |Lambda| > 60 deg (`sweepcorrection::MAX_SWEEP_DEG`, ASSUMPTION): clamped to 60 deg, the strip's `Clamped` flag is set
+  and a message is written to the task log.
+
+### Where it is applied
+
+| Site | Change |
+|---|---|
+| `PlaneTask::computeViscousDrag`, Cl-driven | Cd, XTr looked up at (Re_n, Cl_n) |
+| `PlaneTask::computeViscousDrag`, alpha-driven | looked up at (Re_n, alpha_n) |
+| `PlaneTask::updateVirtualTwist` | Cl_visc = cos^2(L) Cl(Re_n, alpha_n) |
+| `PlaneTask::computeSurfaceDragOTF` (on-the-fly XFoil) | XFoil run at Re_n and Cl_n; Cd, XTr taken as they come |
+| `LLTTask` (iterate, computeWing, alphaLoop) | `LLTTask::lookup`: Cl, Cd, XTr, Cm, XCp at (Re_n, alpha_n); Cl back-converted |
+
+Per-strip results (`StripExt`, strip CSV columns `sweep_deg`, `re_normal`, `flags`): signed sweep used (after clamping),
+Re_n, flags `SweepCorrected` (8) when the correction was applied and `Clamped` (1) when Lambda was clamped. For unswept
+strips with the option on: sweep 0, Re_n = Re, no flag. The values are written by the drag step (`computeViscousDrag`,
+on-the-fly, LLT); analyses without viscous lookups (inviscid polars) leave them empty.
+
+### Effective angle in the viscous loop
+
+In the alpha-driven branches the VLM strip Cl is converted to an effective angle. Upstream uses alpha_eff = alpha_0 +
+Cl/(2 pi). With sweep the inviscid lift slope of the strip is 2 pi cos(L), so the effective angle is alpha_0 + Cl/(2 pi cos L)
+(`SweepSection::angleFromLift_deg`); then alpha_n = alpha_0n + (alpha_eff - alpha_0)/cos L gives Cl_n = Cl/cos^2 L in the
+linear range, and the correction is the identity on the lift there (the virtual twist only reacts to non-linearity).
+Applying 1/cos L to Cl/(2 pi) directly would lower the lift by cos L even in the linear range.
+
+### Conventions and assumptions
+
+| Item | Choice | Alternative / risk |
+|---|---|---|
+| Cd | Cd = Cd_n (independence principle; friction based on the total velocity roughly unchanged). ASSUMPTION, owner decision pending | Cd_n cos L, or Cd_n cos^3 L (normal-velocity scaling: Cd c q_n^2/q^2 style); these reduce the profile drag of swept strips |
+| alpha_n | scales the angle from zero lift, alpha_0n at Re_n | alpha/cos L from the chord line: wrong at zero lift for cambered foils |
+| Clamp | 60 deg, ASSUMPTION | |
+| Cm, XCp (LLT) | normal-section values, not scaled | Cm_n cos^2 L would be the consistent scaling for Cm about the c/4 |
+| Outboard side (VLM) | the side farther from y = 0; vertical surfaces: the higher side | sign only, |Lambda| is used |
+
+### Limitations
+
+- Simple sweep theory: no spanwise boundary layer flow, no root/tip effects, no change of transition mechanism
+  (cross-flow), no 3D stall delay. The LLT lifting line is on the c/4 locus (known limitation for swept wings).
+- The viscous-loop log message for a clamped sweep is written once by `computeViscousDrag`, not in every loop iteration.
+
+### Validation
+
+- `tst_flow5lib`: identity for Lambda < 1e-6 rad, known values for Lambda = +-30 deg, linear-range identity, clamp and flags,
+  strip sweep against the surface corner points, LLT sweep for a 30 deg swept synthetic planform.
+- `tst_cli` `runPolarSweepViscous` (needs `FLOW5_TEST_EVIS`, a copy of `EvisMk2_v0.43.fl5`): finite results, sweep column,
+  Re_n = Re cos(L), flags.
+- Option off: `run-polar` T2 alpha 0, 4 CSV byte-identical with and without the code change (see the item report).
 
 ## 2 Decambering
 
@@ -157,7 +225,7 @@ Approved by the owner on 2026-12-09; each item section gives the details when it
 | Quantity | Convention |
 |---|---|
 | Sweep angle Lambda | Local quarter-chord sweep, from the c/4 points of successive strips; degrees |
-| Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: the scaling of Cd from the normal-section polar is not decided yet; documented with item 1 |
+| Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n; alternatives and details in section 1 |
 | Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu). ASSUMPTION: Tu in %, to be checked against the paper with item 3 |
 | Ncrit from Tu (Mack) | Ncrit = -8.43 - 2.4 ln(Tu), Tu as a fraction |
 | Tu presets | wind tunnel 0.05 %, calm air 0.1 %, thermal 0.5 %, propeller wash 2 % |

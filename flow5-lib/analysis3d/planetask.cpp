@@ -66,6 +66,7 @@
 #include <wingxfl.h>
 #include <vortex.h>
 #include <xfoiltask.h>
+#include <sweepcorrection.h>
 
 
 bool PlaneTask::s_bViscInitTwist = false;
@@ -1176,7 +1177,22 @@ bool PlaneTask::updateVirtualTwist(double QInf, double &error, std::string &logm
 
                 double aoa_effective = alpha_0 + (Cl_vlm/2.0/PI) *180.0/PI - m_gamma[iStation];
                 bool bOutRe=false, bOutAlpha = false;
-                double Cl_visc = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, Re, aoa_effective, tau, bOutRe, bOutAlpha);
+                double Re_lookup = Re;
+                double aoa_lookup = aoa_effective;
+                sweepcorrection::SweepSection sweepSec;
+                if(m_ViscExt.m_bSweepCorrection)
+                {
+                    sweepSec = sweepcorrection::makeSection(sweepcorrection::stripSweep_deg(surf, k));
+                    if(sweepSec.m_bActive)
+                    {
+                        // effective angle from the swept inviscid slope, so that the correction is the identity in the linear range
+                        double aoa_swept = alpha_0 + sweepSec.angleFromLift_deg(Cl_vlm) - m_gamma[iStation];
+                        Re_lookup = sweepSec.normalRe(Re);
+                        aoa_lookup = sweepSec.normalAlpha(aoa_swept, alpha_0, Objects2d::getZeroLiftAngle(pFoil0, pFoil1, Re_lookup, tau));
+                    }
+                }
+                double Cl_visc = Objects2d::getPlrPointFromAlpha(Polar::CL, pFoil0, pFoil1, Re_lookup, aoa_lookup, tau, bOutRe, bOutAlpha);
+                Cl_visc = sweepSec.liftFromNormal(Cl_visc);
 
                 if(bOutRe || bOutAlpha)
                 {
@@ -3328,6 +3344,9 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
     sd.m_Re.clear();
     for (int m=0; m<pWing->nStations(); m++)  sd.m_Re.push_back(SpanResFF.m_Chord.at(m) * QInf /pWPolar->viscosity());
 
+    bool const bSweep = m_ViscExt.m_bSweepCorrection;
+    if(bSweep && sd.m_Ext.size()!=pWing->nStations()) sd.m_Ext.resize(pWing->nStations());
+
     int m=0;// wing station counter
     for (int j=0; j<pWing->nSurfaces(); j++)
     {
@@ -3348,20 +3367,36 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
 
             sd.m_Alpha_0[m] = Objects2d::getZeroLiftAngle(surf.foilA(), surf.foilB(), sd.m_Re[m], tau);
 
+            // sweep correction: the 2D polars are looked up for the section normal to the quarter-chord line
+            sweepcorrection::SweepSection sweepSec;
+            if(bSweep)
+            {
+                double rawSweep_deg = sweepcorrection::stripSweep_deg(surf, k);
+                sweepSec = sweepcorrection::makeSection(rawSweep_deg);
+                sweepcorrection::fillStripExt(sd.m_Ext, m, sweepSec, sd.m_Re.at(m));
+                if(sweepSec.m_bClamped)
+                {
+                    logg += "           " + std::format("     Span position {:9.2f} ", sd.m_StripPos.at(m)*Units::mtoUnit())
+                            + Units::lengthUnitLabel() + ": " + sweepSec.clampMessage(rawSweep_deg) + "\n";
+                }
+            }
+            double const ReLookup = sweepSec.normalRe(sd.m_Re.at(m));
+            double const ClLookup = sweepSec.normalCl(sd.m_Cl.at(m));
+
             double CdA(0.0), CdB(0.0), XTrTopA(1.0), XTrTopB(1.0), XTrBotA(1.0), XTrBotB(1.0);
 
             if(pWPolar->isViscFromCl())
             {
                 PlrInterpolation statusA, statusB;
 
-                CdA = Objects2d::getPlrPointFromCl(surf.foilA(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::CD, statusA);
-                CdB = Objects2d::getPlrPointFromCl(surf.foilB(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::CD, statusB);
+                CdA = Objects2d::getPlrPointFromCl(surf.foilA(), ReLookup, ClLookup, Polar::CD, statusA);
+                CdB = Objects2d::getPlrPointFromCl(surf.foilB(), ReLookup, ClLookup, Polar::CD, statusB);
 
-                XTrTopA = Objects2d::getPlrPointFromCl(surf.foilA(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::XTRTOP, statusA);
-                XTrTopB = Objects2d::getPlrPointFromCl(surf.foilB(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::XTRTOP, statusB);
+                XTrTopA = Objects2d::getPlrPointFromCl(surf.foilA(), ReLookup, ClLookup, Polar::XTRTOP, statusA);
+                XTrTopB = Objects2d::getPlrPointFromCl(surf.foilB(), ReLookup, ClLookup, Polar::XTRTOP, statusB);
 
-                XTrBotA = Objects2d::getPlrPointFromCl(surf.foilA(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::XTRBOT, statusA);
-                XTrBotB = Objects2d::getPlrPointFromCl(surf.foilB(), sd.m_Re.at(m), sd.m_Cl.at(m), Polar::XTRBOT, statusB);
+                XTrBotA = Objects2d::getPlrPointFromCl(surf.foilA(), ReLookup, ClLookup, Polar::XTRBOT, statusA);
+                XTrBotB = Objects2d::getPlrPointFromCl(surf.foilB(), ReLookup, ClLookup, Polar::XTRBOT, statusB);
 
                 bNoData = statusA.bNoData || statusB.bNoData;
                 bOutRe  = statusA.bOutRe  || statusB.bOutRe;
@@ -3404,16 +3439,24 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
             {
                 double aoa_effective = sd.m_Alpha_0.at(m) + (sd.m_Cl.at(m)/2.0/PI) *180.0/PI - m_gamma.at(iStation0+m);
 
+                if(sweepSec.m_bActive)
+                {
+                    // ASSUMPTION: Cd of the swept strip = Cd of the normal section (no cos factor), see viscous_extensions.md section 1
+                    double aoa_swept = sd.m_Alpha_0.at(m) + sweepSec.angleFromLift_deg(sd.m_Cl.at(m)) - m_gamma.at(iStation0+m);
+                    double alpha0Normal = Objects2d::getZeroLiftAngle(surf.foilA(), surf.foilB(), ReLookup, tau);
+                    aoa_effective = sweepSec.normalAlpha(aoa_swept, sd.m_Alpha_0.at(m), alpha0Normal);
+                }
+
                 bool bOutVar = false;
                 bool bNoDataAlpha = false;
-                CdA = Objects2d::getPlrPointFromAlpha(surf.foilA(), sd.m_Re.at(m), aoa_effective, Polar::CD, bOutRe, bOutVar, bNoDataAlpha);
-                CdB = Objects2d::getPlrPointFromAlpha(surf.foilB(), sd.m_Re.at(m), aoa_effective, Polar::CD, bOutRe, bOutVar, bNoDataAlpha);
+                CdA = Objects2d::getPlrPointFromAlpha(surf.foilA(), ReLookup, aoa_effective, Polar::CD, bOutRe, bOutVar, bNoDataAlpha);
+                CdB = Objects2d::getPlrPointFromAlpha(surf.foilB(), ReLookup, aoa_effective, Polar::CD, bOutRe, bOutVar, bNoDataAlpha);
 
-                XTrTopA = Objects2d::getPlrPointFromAlpha(surf.foilA(), sd.m_Re.at(m), aoa_effective, Polar::XTRTOP, bOutRe, bOutVar, bNoDataAlpha);
-                XTrTopB = Objects2d::getPlrPointFromAlpha(surf.foilB(), sd.m_Re.at(m), aoa_effective, Polar::XTRTOP, bOutRe, bOutVar, bNoDataAlpha);
+                XTrTopA = Objects2d::getPlrPointFromAlpha(surf.foilA(), ReLookup, aoa_effective, Polar::XTRTOP, bOutRe, bOutVar, bNoDataAlpha);
+                XTrTopB = Objects2d::getPlrPointFromAlpha(surf.foilB(), ReLookup, aoa_effective, Polar::XTRTOP, bOutRe, bOutVar, bNoDataAlpha);
 
-                XTrBotA = Objects2d::getPlrPointFromAlpha(surf.foilA(), sd.m_Re.at(m), aoa_effective, Polar::XTRBOT, bOutRe, bOutVar, bNoDataAlpha);
-                XTrBotB = Objects2d::getPlrPointFromAlpha(surf.foilB(), sd.m_Re.at(m), aoa_effective, Polar::XTRBOT, bOutRe, bOutVar, bNoDataAlpha);
+                XTrBotA = Objects2d::getPlrPointFromAlpha(surf.foilA(), ReLookup, aoa_effective, Polar::XTRBOT, bOutRe, bOutVar, bNoDataAlpha);
+                XTrBotB = Objects2d::getPlrPointFromAlpha(surf.foilB(), ReLookup, aoa_effective, Polar::XTRBOT, bOutRe, bOutVar, bNoDataAlpha);
 
                 bNoData = bNoDataAlpha;
 
@@ -3516,10 +3559,26 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     LeftSidePolar.setMach(0.0);
     LeftSidePolar.setNCrit(m_pPolar3d->NCrit());
     LeftSidePolar.resizeData(surf.NYPanels());
+
+    // sweep correction: XFoil is run on the section normal to the quarter-chord line; spandist.m_Ext is sized by the caller
+    std::vector<sweepcorrection::SweepSection> sweepSecs(surf.NYPanels());
+    if(m_ViscExt.m_bSweepCorrection)
+    {
+        std::string sweepLog;
+        for(int k=0; k<surf.NYPanels(); k++)
+        {
+            double rawSweep_deg = sweepcorrection::stripSweep_deg(surf, k);
+            sweepSecs[k] = sweepcorrection::makeSection(rawSweep_deg);
+            sweepcorrection::fillStripExt(spandist.m_Ext, m+k, sweepSecs.at(k), spandist.m_Re.at(m+k));
+            if(sweepSecs.at(k).m_bClamped) sweepLog += "                     strip " + std::to_string(m+k) + ": " + sweepSecs.at(k).clampMessage(rawSweep_deg) + EOLstr;
+        }
+        if(!sweepLog.empty()) traceStdLog(sweepLog);
+    }
+
     for(int k=0; k<surf.NYPanels(); k++)
     {
-        LeftSidePolar.m_Cl[k] = spandist.m_Cl.at(m+k);
-        LeftSidePolar.m_Re[k] = spandist.m_Re.at(m+k);
+        LeftSidePolar.m_Cl[k] = sweepSecs.at(k).normalCl(spandist.m_Cl.at(m+k));
+        LeftSidePolar.m_Re[k] = sweepSecs.at(k).normalRe(spandist.m_Re.at(m+k));
     }
 
     double XTrTop = m_pPolar3d->XTrTop();
@@ -3545,8 +3604,8 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     RightSidePolar.resizeData(surf.NYPanels());
     for(int k=0; k<surf.NYPanels(); k++)
     {
-        RightSidePolar.m_Cl[k] = spandist.m_Cl.at(m+k);
-        RightSidePolar.m_Re[k] = spandist.m_Re.at(m+k);
+        RightSidePolar.m_Cl[k] = sweepSecs.at(k).normalCl(spandist.m_Cl.at(m+k));
+        RightSidePolar.m_Re[k] = sweepSecs.at(k).normalRe(spandist.m_Re.at(m+k));
     }
 
 
@@ -3680,6 +3739,7 @@ bool PlaneTask::computeViscousDragOTF(WingXfl *pWing, double alpha, double beta,
     {
         SpanResFF.m_Re[m] = SpanResFF.m_Chord.at(m) * QInf /pWPolar->viscosity();
     }
+    if(m_ViscExt.m_bSweepCorrection && SpanResFF.m_Ext.size()!=pWing->nStations()) SpanResFF.m_Ext.resize(pWing->nStations()); // before the threads
 
     double theta(0);
     int iCtrl = 0;
