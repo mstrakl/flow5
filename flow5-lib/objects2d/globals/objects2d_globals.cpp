@@ -22,6 +22,7 @@
 
 *****************************************************************************/
 
+#include <algorithm>
 #include <fstream>
 #include <string>
 
@@ -78,6 +79,7 @@ bool foil::readFoilFile(const std::string &filename, Foil *pFoil, int &iLineErro
     }
 
     // read coordinates
+    int iTextLine = 0; // first non-coordinate line after the coordinates have started, 0 if none
     while (std::getline(file, line))
     {
         iLine++;
@@ -86,42 +88,37 @@ bool foil::readFoilFile(const std::string &filename, Foil *pFoil, int &iLineErro
 
         if(xfl::readValues(line, val, 2)==2)
         {
+            // a text line between coordinates may be a corrupted point: report it rather than dropping it
+            if(iTextLine>0)
+            {
+                iLineError = iTextLine;
+                return false;
+            }
             basenodes.push_back({val[0], val[1]});
         }
-        else
+        else if(iTextLine==0)
         {
-            // Non-empty but unreadable line, skip
-            // Drela's airfoil files end with a string comment
-            iLineError = iLine;
-//            return false;
+            // text after the last coordinate is allowed: Drela's airfoil files end with a string comment
+            iTextLine = iLine;
         }
     }
 
     pFoil->setName(FoilName);
 
-    // Check if the foil was written clockwise or counter-clockwise
-    int ip = 0;
+    // Check if the foil was written clockwise or counter-clockwise (Selig: TE, upper surface, LE, lower surface, TE
+    // is counter-clockwise, i.e. positive area, with x to the right and y up).
+    // The area must be computed on the nodes just read: the foil has none yet.
     double area = 0.0;
-    for (int i=0; i<pFoil->nBaseNodes(); i++)
+    int nNodes = int(basenodes.size());
+    for (int i=0; i<nNodes; i++)
     {
-        if(i==pFoil->nBaseNodes()-1) ip = 0;
-        else                         ip = i+1;
-        area +=  0.5*(pFoil->yb(i)+pFoil->yb(ip))*(pFoil->xb(i)-pFoil->xb(ip));
+        int ip = (i==nNodes-1) ? 0 : i+1;
+        area +=  0.5*(basenodes.at(i).y+basenodes.at(ip).y)*(basenodes.at(i).x-basenodes.at(ip).x);
     }
 
     if(area < 0.0)
     {
-        //reverse the points order
-        double xtmp(0), ytmp(0);
-        for (int i=0; i<pFoil->nBaseNodes()/2; i++)
-        {
-            xtmp         = pFoil->xb(i);
-            ytmp         = pFoil->yb(i);
-            basenodes[i].x = pFoil->xb(pFoil->nBaseNodes()-i-1);
-            basenodes[i].y = pFoil->yb(pFoil->nBaseNodes()-i-1);
-            basenodes[pFoil->nBaseNodes()-i-1].x = xtmp;
-            basenodes[pFoil->nBaseNodes()-i-1].y = ytmp;
-        }
+        std::reverse(basenodes.begin(), basenodes.end());
     }
 
     pFoil->setBaseNodes(basenodes);

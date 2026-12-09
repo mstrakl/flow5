@@ -1892,11 +1892,8 @@ bool Foil::rePanel(int nPanels, double amplitude)
 
     setBaseNodes(m_CubicSpline.outputPts());
 
-    makeTopBotSurfaces();
-
-    applyBase();
-
-    return true;
+    // rebuild the normals, LE, mid-line, surfaces and active nodes from the new base nodes
+    return initGeometry();
 }
 
 

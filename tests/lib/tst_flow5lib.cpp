@@ -37,6 +37,9 @@
 
 #include <api/api.h>
 #include <api/flow5-io.h>
+#include <api/foil.h>
+#include <api/objects2d.h>
+#include <api/objects2d_globals.h>
 #include <api/objects3d.h>
 #include <api/planeopp.h>
 #include <api/planepolar.h>
@@ -66,6 +69,38 @@ namespace
             if(pPolar->hasPOpp(Objects3d::POppAt(i))) n++;
         return n;
     }
+
+    constexpr int    DAT_PANELS = 60;     /**< nodes of the NACA foil written to the .dat files */
+    constexpr double DAT_TOL    = 1.e-5;  /**< the .dat files hold 8 decimals (float parse); coordinates in chord units */
+
+    /** Writes a Selig-format .dat file of the base nodes of the foil, optionally in reverse order, with an optional garbage line */
+    std::string writeDat(QTemporaryDir const &dir, QString const &fileName, Foil const &foil, bool bReverse, bool bGarbageInside, bool bGarbageAtEnd=false)
+    {
+        QString path = dir.filePath(fileName);
+        QFile file(path);
+        if(!file.open(QIODevice::WriteOnly | QIODevice::Text)) return {};
+        QTextStream out(&file);
+        out << "Test foil\n";
+        int n = foil.nBaseNodes();
+        for(int i=0; i<n; i++)
+        {
+            int j = bReverse ? n-1-i : i;
+            out << QString::asprintf("%.8f %.8f\n", foil.xb(j), foil.yb(j));
+            if(bGarbageInside && i==n/2) out << "this is not a coordinate\n";
+        }
+        if(bGarbageAtEnd) out << "trailing comment\n";
+        return path.toStdString();
+    }
+
+    void compareBaseNodes(Foil const &a, Foil const &b, double tol)
+    {
+        QCOMPARE(a.nBaseNodes(), b.nBaseNodes());
+        for(int i=0; i<a.nBaseNodes(); i++)
+        {
+            QVERIFY(std::fabs(a.xb(i)-b.xb(i))<tol);
+            QVERIFY(std::fabs(a.yb(i)-b.yb(i))<tol);
+        }
+    }
 }
 
 
@@ -85,6 +120,10 @@ class TestFlow5Lib : public QObject
         void replacingAPlaneKeepsItsPolarsEmptied();
         void projectRoundTrip();
         void analysisIsDeterministic();
+        void readFoilFileSelig();
+        void readFoilFileReversedLoadsLikeNormal();
+        void readFoilFileRejectsGarbageLine();
+        void foilRePanelLeavesConsistentGeometry();
 };
 
 
@@ -241,6 +280,95 @@ void TestFlow5Lib::analysisIsDeterministic()
     QCOMPARE(pPolar->dataSize(), int(CL.size()));
     for(int i=0; i<pPolar->dataSize(); i++)
         QCOMPARE(pPolar->m_AF.at(i).CL(), CL.at(i)); // exactly: same inputs, same results
+}
+
+
+void TestFlow5Lib::readFoilFileSelig()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Foil src;
+    Objects2d::makeNacaFoil(&src, 2412, DAT_PANELS);
+
+    std::string path = writeDat(dir, "naca2412.dat", src, false, false);
+    Foil foil;
+    int iLine(-1);
+    QVERIFY(foil::readFoilFile(path, &foil, iLine));
+    compareBaseNodes(foil, src, DAT_TOL);
+    QVERIFY(foil.xb(0)>0.99);                    // starts at the trailing edge
+    QVERIFY(foil.yb(1)>0.0 || foil.yb(2)>0.0);   // then runs along the upper surface
+}
+
+
+void TestFlow5Lib::readFoilFileReversedLoadsLikeNormal()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Foil src;
+    Objects2d::makeNacaFoil(&src, 2412, DAT_PANELS);
+
+    Foil normal, reversed;
+    int iLine(0);
+    QVERIFY(foil::readFoilFile(writeDat(dir, "normal.dat", src, false, false), &normal, iLine));
+    QVERIFY(foil::readFoilFile(writeDat(dir, "reversed.dat", src, true, false), &reversed, iLine));
+    compareBaseNodes(reversed, normal, DAT_TOL);
+    QVERIFY(std::fabs(reversed.LE().x-normal.LE().x)<DAT_TOL);
+    QVERIFY(std::fabs(reversed.LE().y-normal.LE().y)<DAT_TOL);
+}
+
+
+void TestFlow5Lib::readFoilFileRejectsGarbageLine()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Foil src;
+    Objects2d::makeNacaFoil(&src, 2412, DAT_PANELS);
+
+    Foil foil;
+    int iLine(0);
+    QVERIFY(!foil::readFoilFile(writeDat(dir, "garbage.dat", src, false, true), &foil, iLine));
+    QCOMPARE(iLine, 1 + src.nBaseNodes()/2 + 1 + 1);  // 1-based: name line, nodes 0..n/2, then the garbage line
+
+    // a comment after the last coordinate is allowed (Drela's files end with one): all points are read
+    iLine = 0;
+    QVERIFY(foil::readFoilFile(writeDat(dir, "comment_end.dat", src, false, false, true), &foil, iLine));
+    QCOMPARE(foil.nBaseNodes(), src.nBaseNodes());
+
+    // a missing file is reported as line 0
+    QVERIFY(!foil::readFoilFile(dir.filePath("missing.dat").toStdString(), &foil, iLine));
+    QCOMPARE(iLine, 0);
+}
+
+
+void TestFlow5Lib::foilRePanelLeavesConsistentGeometry()
+{
+    constexpr int NEWNODES = 61;
+    constexpr double GEOM_TOL = 1.e-12;  /**< same nodes, same computation: equal to rounding */
+
+    Foil foil;
+    Objects2d::makeNacaFoil(&foil, 2412, DAT_PANELS);
+    QVERIFY(foil.nBaseNodes()!=NEWNODES);
+    QVERIFY(foil.rePanel(NEWNODES, foil.bunchAmp()));
+    QCOMPARE(foil.nBaseNodes(), NEWNODES);
+
+    Foil ref;
+    ref.copy(&foil);
+    QVERIFY(ref.initGeometry());
+
+    QCOMPARE(foil.nNodes(), ref.nNodes());
+    for(int i=0; i<ref.nNodes(); i++)
+    {
+        QVERIFY(std::fabs(foil.normal(i).x-ref.normal(i).x)<GEOM_TOL);
+        QVERIFY(std::fabs(foil.normal(i).y-ref.normal(i).y)<GEOM_TOL);
+    }
+    QVERIFY(std::fabs(foil.LE().x-ref.LE().x)<GEOM_TOL);
+    QVERIFY(std::fabs(foil.LE().y-ref.LE().y)<GEOM_TOL);
+    QCOMPARE(foil.CbLine().size(), ref.CbLine().size());
+    for(size_t i=0; i<ref.CbLine().size(); i++)
+    {
+        QVERIFY(std::fabs(foil.CbLine().at(i).x-ref.CbLine().at(i).x)<GEOM_TOL);
+        QVERIFY(std::fabs(foil.CbLine().at(i).y-ref.CbLine().at(i).y)<GEOM_TOL);
+    }
 }
 
 
