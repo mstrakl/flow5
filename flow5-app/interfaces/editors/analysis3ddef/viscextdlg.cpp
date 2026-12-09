@@ -98,8 +98,13 @@ void ViscExtDlg::setupLayout()
             QFormLayout *pLayout = new QFormLayout;
             m_pcbDecamber = new QComboBox;
             m_pcbDecamber->addItem(tr("Virtual twist (upstream)"));   // index = ViscExtOptions::m_DecamberMode
+            m_pcbDecamber->addItem(tr("Two-mode decambering, Newton"));
             m_pcbDecamber->setToolTip(tr("<p>Method of the viscous loop that matches the lift of the potential solution "
-                                         "with the lift of the foil polars.</p>") + offNote);
+                                         "with the lift of the foil polars.</p>"
+                                         "<p><b>Two-mode decambering</b>: per strip, a full-chord angle and a flap-like angle aft of 80 % "
+                                         "of the chord, solved with Newton so that both the strip Cl and Cm about c/4 match the foil polars; "
+                                         "several start guesses, distinct solution branches are reported in the log. Applies to viscous "
+                                         "T1/T2 polars and to T6 polars with the viscous loop.</p>") + offNote);
             pLayout->addRow(tr("Viscous loop method:"), m_pcbDecamber);
             pDecamberBox->setLayout(pLayout);
         }

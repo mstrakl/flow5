@@ -66,6 +66,7 @@
 #include <api/vector3d.h>
 #include <api/stalldiag.h>
 #include <api/viscext.h>
+#include <api/decambering.h>
 #include <api/propjson.h>
 #include <api/propslipstream.h>
 #include <api/objects_global.h>
@@ -511,6 +512,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     }
     if(err.isEmpty() && viscExt.m_Props.empty() && (viscExt.m_bPropSlipstream || viscExt.m_bPropForces))
         err = "--ext prop=1 or prop_forces=1 needs the propellers: give --props <file.json>";
+    if(err.isEmpty() && viscExt.m_DecamberMode!=0 && viscExt.m_bPropSlipstream)
+        err = "--ext decamber=1 cannot be combined with --props (the decambering does not include the propeller slipstream)";
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     QStringList merged;
@@ -598,6 +601,12 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     refreshPolarFromPlane(*pPlane, *pPolar, ctx);
     prepareMesh(*pPlane, *pPolar);
 
+    // hysteresis sweep (--ext hysteresis=1): the range is run up, then down on a copy of the polar, continued from the last point
+    bool const bHysteresis = viscExt.m_bHysteresis;
+    QString const downName = polarName + " down";
+    if(bHysteresis && Objects3d::wPolar(pPlane, downName.toStdString()))
+        return fail(QString("hysteresis: the plane '%1' already has a polar '%2', which would receive the down sweep; rename or delete it").arg(planeName, downName));
+
     QElapsedTimer clock;
     clock.start();
 
@@ -609,7 +618,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     // PanelAnalysis::s_MaxThreads is global: restored after the run
     if(nThreads>0) PanelAnalysis::setMaxThreadCount(nThreads);
     ctx.err << "running " << polarTypeName(pPolar->type()) << " polar '" << polarName << "' of plane '" << planeName << "' at "
-            << int(values.size()) << " point(s)\n";
+            << int(values.size()) << " point(s)" << (bHysteresis ? ", up then down" : "") << "\n";
     ctx.err.flush();
 
     task.setAnalysisStatus(xfl::RUNNING);
@@ -628,34 +637,104 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         bandHigh = runBandPolar(pPlane, *pPolar, band.m_High, values, viscExt, taskLog, ctx);
         prepareMesh(*pPlane, *pPolar);   // the plane's meshes as for the main polar again
     }
+
+    PlaneTask taskDown;
+    PlanePolar *pDown = nullptr;
+    if(bHysteresis)
+    {
+        pDown = new PlanePolar;
+        pDown->duplicateSpec(pPolar);
+        pDown->setPlaneName(pPlane->name());
+        pDown->setName(downName.toStdString());
+        Objects3d::insertPlPolar(pDown); // owned by the object store from here
+        refreshPolarFromPlane(*pPlane, *pDown, ctx);
+        prepareMesh(*pPlane, *pDown);
+        Task3d::setCancelled(false);
+        TriMesh::setCancelled(false);
+        std::vector<double> const valuesDown(values.rbegin(), values.rend());
+        setupTask(taskDown, pPlane, pDown, valuesDown, viscExt);
+        std::vector<double> d1, d2;
+        task.decamberState(d1, d2);
+        taskDown.setDecamberStart(d1, d2); // continuation from the last point of the up sweep
+        taskDown.setAnalysisStatus(xfl::RUNNING);
+        taskDown.run();
+        taskLog += "\n--- hysteresis: down sweep on polar '" + downName + "' ---\n" + takeTaskLog(taskDown);
+        prepareMesh(*pPlane, *pPolar);
+    }
     double elapsed_s = double(clock.elapsed())/1000.0;
 
-    // the stored points
+    // the decambering report of an operating point, matched by its variable's value
+    auto decamberJson = [&](PlaneTask const &t, double key) -> QJsonValue
+    {
+        for(decambering::PointReport const &rep : t.decamberReports())
+        {
+            if(std::abs(rep.opp-key)>=VALUE_MERGE_TOL) continue;
+            QJsonObject o;
+            QJsonArray branches;
+            for(decambering::BranchReport const &b : rep.branches)
+            {
+                QJsonObject bo;
+                bo["start"] = QString::fromStdString(b.start);
+                bo["CL"] = ctx.num(b.CL, "decambering branch CL");
+                bo["Cm"] = ctx.num(b.Cm, "decambering branch Cm");
+                bo["converged"] = b.converged;
+                bo["distinct"] = b.distinct;
+                bo["iterations"] = b.iterations;
+                branches.append(bo);
+            }
+            o["branches"] = branches;
+            o["stored_start"] = rep.stored>=0 ? QString::fromStdString(rep.branches.at(rep.stored).start) : QString();
+            o["start_dependent"] = rep.startDependent;
+            QJsonArray hist;
+            for(double h : rep.residualHistory) hist.append(ctx.num(h, "decambering residual"));
+            o["residual_history"] = hist;
+            o["clamped_strips"] = rep.nClamped;
+            return o;
+        }
+        return QJsonValue(QJsonValue::Undefined);
+    };
+
+    // the stored points: those of the up sweep, then (hysteresis) those of the down sweep
     std::vector<PlaneOpp*> stored = task.planeOppList();
-    QJsonArray resultsJson, droppedJson;
+    std::vector<bool> isDown(stored.size(), false);
+    if(bHysteresis)
+    {
+        for(PlaneOpp *pOpp : taskDown.planeOppList())
+        {
+            stored.push_back(pOpp);
+            isDown.push_back(true);
+        }
+    }
+    QJsonArray resultsJson, downJson, droppedJson;
     QStringList csvRows;
     QStringList csvHeader;
-    std::vector<double> storedKeys, droppedKeys;
+    std::vector<double> storedKeys, droppedKeys, storedDownKeys;
     std::vector<StripCsvPoint> stripPoints;
     int nStored = 0, nDropped = 0, nOutOfRange = 0;
-    for(PlaneOpp *pOpp : stored)
+    for(size_t is=0; is<stored.size(); is++)
     {
-        QString bad = firstNonFinite(*pOpp, *pPolar);
+        PlaneOpp *pOpp = stored.at(is);
+        bool const bDown = isDown.at(is);
+        PlanePolar &pol = bDown ? *pDown : *pPolar;
+        QString const branch = !bHysteresis ? QString() : (bDown ? QString("down") : QString("up"));
+        QString const branchNote = branch.isEmpty() ? QString() : " ("+branch+")";
+        QString bad = firstNonFinite(*pOpp, pol);
         if(!bad.isEmpty())
         {
             // the task has already stored it: removed again, never saved with a NaN
             QJsonObject d;
             d[var.key] = ctx.num(keyOf(*pOpp), "dropped point value");
             d["reason"] = QString("%1 is NaN or infinite").arg(bad);
+            if(!branch.isEmpty()) d["branch"] = branch;
             droppedJson.append(d);
             nDropped++;
             droppedKeys.push_back(keyOf(*pOpp));
-            removePolarRowOf(*pPolar, *pOpp);
+            removePolarRowOf(pol, *pOpp);
             Objects3d::deletePlaneOpp(pOpp);
             continue;
         }
 
-        QList<Column> cols = oppColumns(*pOpp, *pPolar);
+        QList<Column> cols = oppColumns(*pOpp, pol);
         if(viscExt.m_bTailWake)
         {
             // tail dynamic pressure ratio eta_t: strip-area weighted mean over the elevator strips (NaN, reported as null, if not computed)
@@ -744,8 +823,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         if(bOut)
         {
             nOutOfRange++;
-            ctx.warnings.append(QString("%1=%2: viscous interpolation outside the foil polars (%3)").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10)
-                                .arg(QString::fromStdString(pOpp->m_ViscClampSummary)));
+            ctx.warnings.append(QString("%1=%2%3: viscous interpolation outside the foil polars (%4)").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10)
+                                .arg(branchNote, QString::fromStdString(pOpp->m_ViscClampSummary)));
         }
         if(!pOpp->m_ViscClampSummary.empty()) o["viscous_clamp"] = QString::fromStdString(pOpp->m_ViscClampSummary);
         if(pOpp->m_BodyBL.m_bValid)
@@ -789,23 +868,46 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             if(csvRows.isEmpty()) csvHeader << "CL_lo" << "CL_hi" << "CD_lo" << "CD_hi" << "Cm_lo" << "Cm_hi";
             row << csvNumber(lo[0]) << csvNumber(hi[0]) << csvNumber(lo[1]) << csvNumber(hi[1]) << csvNumber(lo[2]) << csvNumber(hi[2]);
         }
+        if(bHysteresis)
+        {
+            if(csvRows.isEmpty()) csvHeader << "branch";
+            row << branch;
+            o["branch"] = branch;
+        }
+        QJsonValue const dec = decamberJson(bDown ? taskDown : task, keyOf(*pOpp));
+        if(!dec.isUndefined())
+        {
+            o["decamber"] = dec;
+            if(dec.toObject().value("start_dependent").toBool())
+                ctx.warnings.append(QString("%1=%2%3: the decambering has several solution branches; the stored one depends on the start guess (see decamber.branches)")
+                                    .arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10).arg(branchNote));
+        }
         csvRows.append(row.join(','));
-        resultsJson.append(o);
-        storedKeys.push_back(keyOf(*pOpp));
-        stripPoints.push_back({keyOf(*pOpp), pOpp});
+        (bDown ? downJson : resultsJson).append(o);
+        (bDown ? storedDownKeys : storedKeys).push_back(keyOf(*pOpp));
+        StripCsvPoint sp{keyOf(*pOpp), pOpp};
+        sp.branch = branch;
+        stripPoints.push_back(sp);
         nStored++;
     }
 
     // requested values without a stored point
-    QJsonArray missingJson;
+    QJsonArray missingJson, missingDownJson;
     for(double v : values)
     {
         bool bFound = false;
         for(double k : storedKeys)  if(std::abs(k-v)<VALUE_MERGE_TOL) {bFound = true; break;}
         for(double k : droppedKeys) if(std::abs(k-v)<VALUE_MERGE_TOL) {bFound = true; break;}  // reported under non_finite
         if(!bFound) missingJson.append(ctx.num(v, "missing value"));
+        if(bHysteresis)
+        {
+            bool bFoundDown = false;
+            for(double k : storedDownKeys) if(std::abs(k-v)<VALUE_MERGE_TOL) {bFoundDown = true; break;}
+            for(double k : droppedKeys)    if(std::abs(k-v)<VALUE_MERGE_TOL) {bFoundDown = true; break;}
+            if(!bFoundDown) missingDownJson.append(ctx.num(v, "missing value (down)"));
+        }
     }
-    int nMissing = int(missingJson.size());
+    int nMissing = int(missingJson.size()) + int(missingDownJson.size());
 
     // problems reported by the task
     QJsonArray notable;
@@ -816,8 +918,10 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         if(nNotable++<MAX_LOG_LINES) notable.append(line.trimmed());
     }
     if(nNotable>MAX_LOG_LINES) ctx.warnings.append(QString("%1 problem lines in the task log, the first %2 are in task.messages; use --log for the full log").arg(nNotable).arg(MAX_LOG_LINES));
-    if(task.hasErrors()) ctx.warnings.append("the task reports errors (see task.messages and --log)");
-    else if(task.hasWarning()) ctx.warnings.append("the task reports warnings (see task.messages and --log)");
+    bool const bTaskErrors   = task.hasErrors()  || (bHysteresis && taskDown.hasErrors());
+    bool const bTaskWarnings = task.hasWarning() || (bHysteresis && taskDown.hasWarning());
+    if(bTaskErrors) ctx.warnings.append("the task reports errors (see task.messages and --log)");
+    else if(bTaskWarnings) ctx.warnings.append("the task reports warnings (see task.messages and --log)");
 
     Result r;
     r.json["plane"] = planeName;
@@ -871,7 +975,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     for(double v : values) reqJson.append(v);
     r.json["values"] = reqJson;
     QJsonObject counts;
-    counts["requested"] = int(values.size());
+    counts["requested"] = int(values.size())*(bHysteresis ? 2 : 1);
     counts["converged"] = nStored+nDropped;
     counts["stored"] = nStored;
     counts["non_finite_dropped"] = nDropped;
@@ -885,9 +989,18 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     r.json["missing_values"] = missingJson;
     r.json["non_finite"] = droppedJson;
     r.json["results"] = resultsJson;
+    if(bHysteresis)
+    {
+        // up: the requested values in increasing order (also in "results"); down: decreasing, continued from the last up point,
+        // stored in the polar "<name> down"
+        r.json["up"] = resultsJson;
+        r.json["down"] = downJson;
+        r.json["down_polar"] = downName;
+        r.json["missing_values_down"] = missingDownJson;
+    }
     QJsonObject taskJson;
-    taskJson["errors"] = task.hasErrors();
-    taskJson["warnings"] = task.hasWarning();
+    taskJson["errors"] = bTaskErrors;
+    taskJson["warnings"] = bTaskWarnings;
     taskJson["messages"] = notable;
     if(nThreads>0) taskJson["threads"] = nThreads; else taskJson["threads"] = "library default";
     r.json["task"] = taskJson;
@@ -905,7 +1018,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(nStored==0)
     {
         r.code = EXIT_FAILED;
-        r.error = QString("no operating point was computed (%1 requested); nothing saved; see task.messages").arg(values.size());
+        r.error = QString("no operating point was computed (%1 requested); nothing saved; see task.messages").arg(values.size()*(bHysteresis ? 2 : 1));
         return r;
     }
 
@@ -944,7 +1057,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     {
         r.code = EXIT_FAILED;
         r.error = QString("%1 of %2 operating points stored (%3 not computed, %4 with NaN or infinity dropped); the stored points are saved in %5")
-                  .arg(nStored).arg(values.size()).arg(nMissing).arg(nDropped).arg(savePath);
+                  .arg(nStored).arg(values.size()*(bHysteresis ? 2 : 1)).arg(nMissing).arg(nDropped).arg(savePath);
     }
     return r;
 }

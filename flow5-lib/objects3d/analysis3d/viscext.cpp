@@ -87,9 +87,9 @@ bool ViscExtOptions::anyActive() const
 
 std::string ViscExtOptions::toString() const
 {
-    return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},bodybl_xtr={},"
+    return std::format("sweep={:d},decamber={:d},hysteresis={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},bodybl_xtr={},"
                        "ncrit_band={},tu={},prop={:d},prop_forces={:d}",
-                       int(m_bSweepCorrection), m_DecamberMode, int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
+                       int(m_bSweepCorrection), m_DecamberMode, int(m_bHysteresis), int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
                        int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL), m_BodyBLXtr,
                        m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct, int(m_bPropSlipstream), int(m_bPropForces));
 }
@@ -139,6 +139,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         }
         else if(key=="prop")           bOk = parseBool(value, opts.m_bPropSlipstream);
         else if(key=="prop_forces")    bOk = parseBool(value, opts.m_bPropForces);
+        else if(key=="hysteresis")     bOk = parseBool(value, opts.m_bHysteresis);
         else if(key=="lesp_crit")
         {
             allowed = "a finite number > 0";
@@ -146,7 +147,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         }
         else if(key=="decamber")
         {
-            allowed = std::format("an integer from 0 to {:d} (0 = upstream virtual twist)", s_DecamberModeMax);
+            allowed = std::format("an integer from 0 to {:d} (0 = upstream virtual twist, 1 = two-mode decambering)", s_DecamberModeMax);
             bOk = parseInt(value, opts.m_DecamberMode) && opts.m_DecamberMode>=0 && opts.m_DecamberMode<=s_DecamberModeMax;
         }
         else if(key=="ncrit_band")
@@ -163,7 +164,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else
         {
             error = "viscous extensions: unknown key \"" + key + "\"; "
-                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, bodybl_xtr, ncrit_band, tu, prop, prop_forces";
+                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, hysteresis, bodybl, bodybl_xtr, ncrit_band, tu, prop, prop_forces";
             return false;
         }
 
@@ -174,6 +175,13 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         }
 
         if(comma==keyvalues.size()) break;
+    }
+
+    if(opts.m_DecamberMode!=0 && opts.m_bPropSlipstream)
+    {
+        // both re-solve the linear system with their own onset field; the decambering's 3D evaluations ignore the slipstream
+        error = "viscous extensions: decamber=1 cannot be combined with prop=1 (the decambering does not include the propeller slipstream)";
+        return false;
     }
 
     *this = opts;
@@ -192,6 +200,8 @@ void StripExt::resize(int n)
     m_VRatio.assign(n, 1.0);
     m_VSlip.assign(n, Vector3d());
     m_Flags.assign(n, 0);
+    m_Decamber1_deg.assign(n, 0.0);
+    m_Decamber2_deg.assign(n, 0.0);
     m_PanelForce.assign(n, Vector3d());
     m_PanelMoment.assign(n, Vector3d());
     m_PanelM0.assign(n, Vector3d());
@@ -210,6 +220,8 @@ void StripExt::clear()
     m_VRatio.clear();
     m_VSlip.clear();
     m_Flags.clear();
+    m_Decamber1_deg.clear();
+    m_Decamber2_deg.clear();
     m_PanelForce.clear();
     m_PanelMoment.clear();
     m_PanelM0.clear();

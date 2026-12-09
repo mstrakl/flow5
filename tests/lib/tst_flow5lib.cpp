@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 
@@ -64,6 +65,7 @@
 #include <api/propslipstream.h>
 #include <api/propjson.h>
 #include <api/sweepcorrection.h>
+#include <api/decambering.h>
 #include <api/surface.h>
 #include <api/xmlplanepolarreader.h>
 #include <api/xmlplanepolarwriter.h>
@@ -547,6 +549,12 @@ class TestFlow5Lib : public QObject
         void propThrustIncreasesLift();
         void propTwinCounterRotatingHaveNoRoll();
         void propFixedLiftPolarConverges();
+        void decamberThinAirfoilSensitivities();
+        void decamberSolverLinearPolarIsTheLinearSolution();
+        void decamberSolverPostStallAndBranches();
+        void decamberOffIsUpstream();
+        void decamberLinearPolarKeepsTheLift();
+        void decamberPostStallLowersTheLift();
 };
 
 
@@ -1257,6 +1265,8 @@ void TestFlow5Lib::viscExtParsesEachKey_data()
     QTest::newRow("tu value")       << "tu=0.07"           << QString(off).replace("tu=0.1", "tu=0.07");
     QTest::newRow("prop")           << "prop=1"            << QString(off).replace("prop=0", "prop=1");
     QTest::newRow("prop_forces")    << "prop_forces=1"     << QString(off).replace("prop_forces=0", "prop_forces=1");
+    QTest::newRow("decamber 1")     << "decamber=1"        << QString(off).replace("decamber=0", "decamber=1");
+    QTest::newRow("hysteresis")     << "hysteresis=1"      << QString(off).replace("hysteresis=0", "hysteresis=1");
     QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
 }
 
@@ -1286,7 +1296,9 @@ void TestFlow5Lib::viscExtRefusals_data()
     QTest::newRow("lesp negative")   << "lesp_crit=-0.1"  << "key \"lesp_crit\"";
     QTest::newRow("lesp nan")        << "lesp_crit=nan"   << "key \"lesp_crit\"";
     QTest::newRow("lesp text")       << "lesp_crit=0.2x"  << "key \"lesp_crit\"";
-    QTest::newRow("decamber range")  << "decamber=1"      << "key \"decamber\"";
+    QTest::newRow("decamber range")  << "decamber=2"      << "key \"decamber\"";
+    QTest::newRow("hysteresis bool") << "hysteresis=2"    << "key \"hysteresis\"";
+    QTest::newRow("decamber prop")   << "decamber=1,prop=1" << "cannot be combined with prop=1";
     QTest::newRow("decamber text")   << "decamber=a"      << "key \"decamber\"";
     QTest::newRow("ncrit_band")      << "ncrit_band=mack" << "key \"ncrit_band\"";
     QTest::newRow("tu zero")         << "tu=0"            << "key \"tu\"";
@@ -2424,6 +2436,284 @@ void TestFlow5Lib::propFixedLiftPolarConverges()
         QVERIFY(std::isfinite(r.CL.at(i)));
         if(ALPHAS_DEG.at(i)>0.0) QVERIFY(r.CL.at(i)>off.CL.at(i));
     }
+}
+
+
+
+
+// ---------------------------------------------------------------------------------------------------- decambering (item 2)
+
+namespace
+{
+    constexpr double DEC_PI = 3.14159265358979323846;
+    constexpr double DEC_A_PERDEG = 2.0*DEC_PI*DEC_PI/180.0;  // 2 pi per radian, in 1/deg
+
+    /**
+     * A synthetic "3D" model of n identical strips with lifting-line coupling: Cl_i = a (u_i - w mean(Cl)),
+     * u_i = alpha - alpha0 + delta1_i + k2 delta2_i; Cm_i = cm0 + kCm delta2_i (thin-airfoil flap sensitivities).
+     * The 2D polar is a function of alpha. With a linear polar of slope a and Cm = cm0 the exact solution is delta = 0.
+     */
+    struct SyntheticWing
+    {
+        int n = 3;
+        double alpha_deg = 4.0, alpha0_deg = -2.0, w_perCl_deg = 3.0, cm0 = -0.05;
+        std::function<double(double)> cl2D, cm2D;
+        int nEval = 0;
+
+        decambering::Problem problem()
+        {
+            decambering::Problem pb;
+            pb.nStrips = n;
+            pb.alpha0_deg.assign(n, alpha0_deg);
+            pb.liftSlope_perDeg.assign(n, DEC_A_PERDEG);
+            pb.alphaStall_deg.assign(n, 8.0);
+            pb.clWeight.assign(n, 1.0/n);
+            pb.cmWeightCl.assign(n, 0.0);
+            pb.cmWeightCm.assign(n, 1.0/n);
+            pb.eval3D = [this](std::vector<double> const &d1, std::vector<double> const &d2, std::vector<double> &Cl, std::vector<double> &Cm)
+            {
+                nEval++;
+                double const k2 = decambering::dCl_dDelta2()/(2.0*DEC_PI);
+                double const kCm = decambering::dCm_dDelta2()*DEC_PI/180.0; // per degree
+                std::vector<double> u(n);
+                double umean = 0.0;
+                for(int i=0; i<n; i++) {u[i] = alpha_deg-alpha0_deg+d1[i]+k2*d2[i]; umean += u[i]/n;}
+                double const a = DEC_A_PERDEG;
+                double const clmean = a*umean/(1.0+a*w_perCl_deg);
+                Cl.resize(n);
+                Cm.resize(n);
+                for(int i=0; i<n; i++)
+                {
+                    Cl[i] = a*(u[i]-w_perCl_deg*clmean);
+                    Cm[i] = cm0 + kCm*d2[i];
+                }
+                return true;
+            };
+            pb.lookup2D = [this](int, double a)
+            {
+                decambering::Sample2D s;
+                s.Cl = cl2D(a);
+                s.Cm = cm2D(a);
+                return s;
+            };
+            return pb;
+        }
+    };
+
+    /** piecewise linear polar: 2 pi slope up to alphaStall, then a drop of dropPerDeg (Cl per deg) down to a floor */
+    double stallPolarCl(double a, double alpha0, double alphaStall, double dropPerDeg, double floor)
+    {
+        if(a<=alphaStall) return DEC_A_PERDEG*(a-alpha0);
+        double const clmax = DEC_A_PERDEG*(alphaStall-alpha0);
+        return std::max(floor, clmax - dropPerDeg*(a-alphaStall));
+    }
+
+    /** adds synthetic T1 foil polars at two Reynolds numbers to a foil: Cl from clOf(alpha), Cm from cmOf(alpha) */
+    void addSyntheticPolars(std::string const &foilName, std::function<double(double)> const &clOf, std::function<double(double)> const &cmOf)
+    {
+        for(double Re : {1.0e4, 1.0e7})
+        {
+            Polar *pPolar = new Polar;
+            pPolar->setFoilName(foilName);
+            pPolar->setType(xfl::T1POLAR);
+            pPolar->setReynolds(Re);
+            pPolar->setName(foilName + (Re<1.0e5 ? " low" : " high"));
+            for(double a=-15.0; a<=25.0+1.0e-9; a+=0.5)
+                pPolar->addPoint(a, 0.01, 0.005, clOf(a), cmOf(a), 0.0, -1.0, Re, 0.25, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0);
+            Objects2d::insertPolar(pPolar);
+        }
+    }
+
+    struct DecamberRun
+    {
+        std::vector<double> CL, Cm;
+        std::vector<double> mainD1, mainD2;     // area-weighted mean over the main wing, deg
+        std::vector<decambering::PointReport> reports;
+        std::vector<bool> extFilled;
+    };
+
+    /** the fixture plane, viscous T1 at 10 m/s, with the given polars of the main foil; the tail foil polar is linear */
+    DecamberRun runDecamberT1(int mode, std::function<double(double)> const &mainCl, std::vector<double> const &alphas)
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Decamber plane");
+        addSyntheticPolars("NACA 2412", mainCl, [](double){return -0.05;});
+        addSyntheticPolars("NACA 0009", [](double a){return DEC_A_PERDEG*a;}, [](double){return 0.0;});
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 viscous");
+        pPolar->setVelocity(10.0);
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(false);
+
+        ViscExtOptions opts;
+        opts.m_DecamberMode = mode;
+        PlaneTask task;
+        task.setViscExt(opts);
+        task.setKeepOpps(true);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList(alphas);
+        task.run();
+
+        DecamberRun r;
+        r.reports = task.decamberReports();
+        for(PlaneOpp const *pPOpp : task.planeOppList())
+        {
+            r.CL.push_back(pPOpp->aeroForces().CL());
+            r.Cm.push_back(pPOpp->aeroForces().Cm());
+            SpanDistribs const &sd = pPOpp->WOpp(0).m_SpanDistrib;
+            r.extFilled.push_back(!sd.m_Ext.isEmpty());
+            double s=0.0, d1=0.0, d2=0.0;
+            if(!sd.m_Ext.isEmpty())
+            {
+                for(int m=0; m<sd.nStations(); m++)
+                {
+                    s  += sd.m_StripArea.at(m);
+                    d1 += sd.m_StripArea.at(m)*sd.m_Ext.m_Decamber1_deg.at(m);
+                    d2 += sd.m_StripArea.at(m)*sd.m_Ext.m_Decamber2_deg.at(m);
+                }
+            }
+            r.mainD1.push_back(s>0.0 ? d1/s : 0.0);
+            r.mainD2.push_back(s>0.0 ? d2/s : 0.0);
+        }
+        return r;
+    }
+}
+
+
+void TestFlow5Lib::decamberThinAirfoilSensitivities()
+{
+    // x_h = 0.8: theta_h = acos(-0.6), sin = 0.8, cos = -0.6 (Katz & Plotkin sec. 5.4)
+    double const th = std::acos(-0.6);
+    QVERIFY(std::abs(decambering::hingeTheta()-th)<1.0e-15);
+    QVERIFY(std::abs(decambering::dCl_dDelta2()-2.0*(DEC_PI-th+0.8))<1.0e-14);   // 3.4546 per rad
+    QVERIFY(std::abs(decambering::dCm_dDelta2()-(-0.5*0.8*1.6))<1.0e-14);       // -0.64 per rad
+    // the effective angle removes the lift of both modes
+    double const k2 = decambering::dCl_dDelta2()/(2.0*DEC_PI);
+    QVERIFY(std::abs(decambering::effectiveAlpha_deg(-2.0, DEC_A_PERDEG, 0.5, 1.0, 2.0) - (-2.0 + 0.5/DEC_A_PERDEG - 1.0 - 2.0*k2))<1.0e-12);
+
+    std::vector<double> A = {2.0, 1.0, 1.0, 3.0}, b = {3.0, 5.0};
+    QVERIFY(decambering::solveDense(A, b, 2));
+    QVERIFY(std::abs(b[0]-0.8)<1.0e-14 && std::abs(b[1]-1.4)<1.0e-14);
+    std::vector<double> S = {1.0, 2.0, 2.0, 4.0}, c = {1.0, 1.0};
+    QVERIFY(!decambering::solveDense(S, c, 2));
+}
+
+
+void TestFlow5Lib::decamberSolverLinearPolarIsTheLinearSolution()
+{
+    SyntheticWing wing;
+    wing.cl2D = [&](double a){return DEC_A_PERDEG*(a-wing.alpha0_deg);};
+    wing.cm2D = [&](double){return wing.cm0;};
+    decambering::Problem pb = wing.problem();
+    QVERIFY2(pb.check().empty(), pb.check().c_str());
+
+    std::vector<double> zero(wing.n, 0.0), Cl0, Cm0;
+    pb.eval3D(zero, zero, Cl0, Cm0);
+    decambering::Jacobian3D J;
+    std::string err;
+    QVERIFY2(decambering::computeJacobian3D(pb, zero, zero, J, err), err.c_str());
+
+    // from a wrong start guess, back to delta = 0 and the linear lift
+    std::vector<double> d1(wing.n, 3.0), d2(wing.n, -2.0);
+    decambering::Solution sol = decambering::solve(pb, J, d1, d2, "test");
+    QVERIFY2(sol.converged, sol.message.c_str());
+    QVERIFY(sol.iterations<=5); // a linear problem: Newton converges in one or two steps
+    for(int i=0; i<wing.n; i++)
+    {
+        QVERIFY(std::abs(sol.d1_deg[i])<1.0e-3);
+        QVERIFY(std::abs(sol.d2_deg[i])<1.0e-3);
+        QVERIFY(std::abs(sol.Cl[i]-Cl0[i])<1.0e-4);
+    }
+    QVERIFY(sol.residualHistory.front()>sol.residualHistory.back());
+}
+
+
+void TestFlow5Lib::decamberSolverPostStallAndBranches()
+{
+    SyntheticWing wing;
+    wing.alpha_deg = 11.0; // both branches exist for alpha in about [10.6, 11.3] deg
+    // stall at 8 deg, then a strong drop (0.5 per deg) to a floor of 0.4: with the coupling w = 3 deg per unit Cl the line
+    // Cl = (alpha - alpha_eff)/w cuts the polar three times: attached, unstable, stalled
+    wing.cl2D = [&](double a){return stallPolarCl(a, wing.alpha0_deg, 8.0, 0.5, 0.4);};
+    wing.cm2D = [&](double a){return a<=8.0 ? wing.cm0 : wing.cm0-0.01*(a-8.0);};
+    decambering::Problem pb = wing.problem();
+    std::vector<double> zero(wing.n, 0.0), Cl0, Cm0, s1, s2;
+    pb.eval3D(zero, zero, Cl0, Cm0);
+    double const CLlinear = Cl0[0];
+    decambering::Jacobian3D J;
+    std::string err;
+    QVERIFY(decambering::computeJacobian3D(pb, zero, zero, J, err));
+
+    std::vector<decambering::Solution> sols;
+    sols.push_back(decambering::solve(pb, J, zero, zero, "attached"));
+    decambering::startFrom2D(pb, Cl0, true, s1, s2);
+    sols.push_back(decambering::solve(pb, J, s1, s2, "stalled"));
+    for(decambering::Solution const &s : sols) QVERIFY2(s.converged, s.message.c_str());
+
+    // the stalled branch: lift below the linear value, delta1 < 0, matched to the 2D polar
+    decambering::Solution const &st = sols[1];
+    QVERIFY(st.CLest<CLlinear-0.1);
+    for(int i=0; i<wing.n; i++)
+    {
+        QVERIFY(st.d1_deg[i]<0.0);
+        QVERIFY(std::abs(st.Cl[i]-wing.cl2D(st.alphaEff_deg[i]))<2.0*decambering::TOL_CL);
+        QVERIFY(std::abs(st.Cm[i]-wing.cm2D(st.alphaEff_deg[i]))<2.0*decambering::TOL_CM);
+    }
+
+    // two distinct branches
+    std::vector<int> const distinct = decambering::distinctBranches(sols);
+    QCOMPARE(int(distinct.size()), 2);
+    QVERIFY(std::abs(sols[0].CLest-sols[1].CLest)>decambering::BRANCH_CL_TOL);
+}
+
+
+void TestFlow5Lib::decamberOffIsUpstream()
+{
+    // decamber=0 on a viscous T1 polar: no decambering report, no strip results, the same numbers as without options
+    std::vector<double> const alphas = {2.0, 6.0};
+    auto linear = [](double a){return DEC_A_PERDEG*(a+2.0);};
+    DecamberRun a = runDecamberT1(0, linear, alphas);
+    globals::deleteObjects();
+    DecamberRun b = runDecamberT1(0, linear, alphas);
+    QCOMPARE(int(a.CL.size()), 2);
+    QVERIFY(a.reports.empty());
+    for(int i=0; i<2; i++)
+    {
+        QVERIFY(a.CL[i]==b.CL[i]);
+        QVERIFY(a.Cm[i]==b.Cm[i]);
+        QVERIFY(!a.extFilled[i]);
+    }
+}
+
+
+void TestFlow5Lib::decamberLinearPolarKeepsTheLift()
+{
+    // 2 pi polar, alpha_0 = -2 deg: in the linear range the decambering only moves Cm, the lift stays that of decamber=0
+    std::vector<double> const alphas = {2.0};
+    auto linear = [](double a){return DEC_A_PERDEG*(a+2.0);};
+    DecamberRun off = runDecamberT1(0, linear, alphas);
+    globals::deleteObjects();
+    DecamberRun on = runDecamberT1(1, linear, alphas);
+    QCOMPARE(int(on.CL.size()), 1);
+    QCOMPARE(int(on.reports.size()), 1);
+    QVERIFY(on.reports[0].stored>=0);
+    QVERIFY(on.extFilled[0]);
+    qInfo("decamber linear: CL off %.6f on %.6f, Cm off %.6f on %.6f, mean delta1 %.4f deg, delta2 %.4f deg",
+          off.CL[0], on.CL[0], off.Cm[0], on.Cm[0], on.mainD1[0], on.mainD2[0]);
+    QVERIFY(std::abs(on.CL[0]-off.CL[0])<1.0e-3);
+}
+
+
+void TestFlow5Lib::decamberPostStallLowersTheLift()
+{
+    // stall at 8 deg then Cl falls by 0.1 per deg: at alpha 16 the decambered lift is below the linear (decamber=0) value
+    std::vector<double> const alphas = {16.0};
+    auto stall = [](double a){return stallPolarCl(a, -2.0, 8.0, 0.1, 0.5);};
+    DecamberRun off = runDecamberT1(0, stall, alphas);
+    globals::deleteObjects();
+    DecamberRun on = runDecamberT1(1, stall, alphas);
+    QCOMPARE(int(on.CL.size()), 1);
+    qInfo("decamber post-stall: CL off %.6f on %.6f, mean delta1 %.4f deg, delta2 %.4f deg", off.CL[0], on.CL[0], on.mainD1[0], on.mainD2[0]);
+    QVERIFY(on.CL[0]<off.CL[0]-0.05);
+    QVERIFY(on.mainD1[0]<0.0);
 }
 
 

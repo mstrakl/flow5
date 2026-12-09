@@ -382,6 +382,8 @@ class TestCli : public QObject
         void runPolarSweepViscous();
         void runPolarNcritBand();
         void runPolarBodyBL();
+        void runPolarHysteresisShape();
+        void runPolarDecamberViscous();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -1350,7 +1352,8 @@ void TestCli::runPolarExtAndStripCsv()
     QCOMPARE(lines.at(0), header.join(','));
     QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
                                   "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,"
-                                  "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te"));
+                                  "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te,"
+                                  "decamber1_deg,decamber2_deg"));
     QCOMPARE(lines.size(), 1 + 2*nStrips);
     QStringList row = lines.at(1).split(',');
     QCOMPARE(row.size(), header.size());
@@ -1566,6 +1569,81 @@ void TestCli::runPolarBodyBL()
     // the body BL drag replaced the flat-plate drag in the total viscous drag
     double const dCDv = o["CDv"].toDouble() - off.json["results"].toArray().at(0).toObject()["CDv"].toDouble();
     QVERIFY2(std::fabs(dCDv - (b["CD_body"].toDouble()-b["CD_flatplate"].toDouble()))<1.e-6, qPrintable(QString::number(dCDv)));
+}
+
+
+void TestCli::runPolarHysteresisShape()
+{
+    // hysteresis=1 on the inviscid T1 polar of the fixture: the range is run up, then down on the copy "T1 polar down"
+    QString const csv = path("hyst.csv"), strips = path("hyst_strips.csv"), saved = path("hyst.fl5");
+    CliRun r = runCli({"run-polar", m_project, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1,2",
+                       "--ext", "hysteresis=1", "--save", saved, "--csv", csv, "--strip-csv", strips});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["down_polar"].toString(), QString("T1 polar down"));
+    QJsonArray up = r.json["up"].toArray(), down = r.json["down"].toArray();
+    QCOMPARE(up.size(), 2);
+    QCOMPARE(down.size(), 2);
+    QCOMPARE(r.json["results"].toArray(), up);
+    QCOMPARE(up.at(0).toObject()["alpha_deg"].toDouble(), 1.0);
+    QCOMPARE(up.at(1).toObject()["alpha_deg"].toDouble(), 2.0);
+    QCOMPARE(down.at(0).toObject()["alpha_deg"].toDouble(), 2.0);   // decreasing
+    QCOMPARE(down.at(1).toObject()["alpha_deg"].toDouble(), 1.0);
+    QCOMPARE(up.at(0).toObject()["branch"].toString(), QString("up"));
+    QCOMPARE(down.at(0).toObject()["branch"].toString(), QString("down"));
+    // without decambering the two branches are the same solution
+    QCOMPARE(down.at(1).toObject()["CL"].toDouble(), up.at(0).toObject()["CL"].toDouble());
+    QCOMPARE(r.json["points"].toObject()["requested"].toInt(), 4);
+    QCOMPARE(r.json["points"].toObject()["stored"].toInt(), 4);
+
+    QStringList lines = QString::fromUtf8(fileBytes(csv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 5);
+    QVERIFY(lines.at(0).endsWith(",branch"));
+    QVERIFY(lines.at(1).endsWith(",up"));
+    QVERIFY(lines.at(4).endsWith(",down"));
+    QStringList stripLines = QString::fromUtf8(fileBytes(strips)).split('\n', Qt::SkipEmptyParts);
+    QVERIFY(stripLines.at(0).endsWith(",branch"));
+    QVERIFY(stripLines.last().endsWith(",down"));
+
+    // the saved project has the down polar, the input is unchanged
+    CliRun info = runCli({"info", saved});
+    QVERIFY(info.json["ok"].toBool());
+    QVERIFY(QJsonDocument(info.json).toJson().contains("T1 polar down"));
+    // a second run refuses to overwrite an existing down polar
+    CliRun again = runCli({"run-polar", saved, "--plane", "Test plane", "--polar", "T1 polar", "--values", "1",
+                           "--ext", "hysteresis=1", "--save", path("hyst2.fl5")});
+    QCOMPARE(again.code, cli::EXIT_FAILED);
+    QVERIFY(again.json["error"].toString().contains("T1 polar down"));
+}
+
+
+void TestCli::runPolarDecamberViscous()
+{
+    // needs a viscous project with foil polars: a copy of EvisMk2_v0.43.fl5, given by FLOW5_TEST_EVIS (not part of the repository)
+    QString evis = qEnvironmentVariable("FLOW5_TEST_EVIS");
+    if(evis.isEmpty() || !QFileInfo(evis).isFile()) QSKIP("set FLOW5_TEST_EVIS to a copy of EvisMk2_v0.43.fl5");
+    QString const strips = path("dec_strips.csv");
+    CliRun r = runCli({"run-polar", evis, "--plane", "Evis_Mk2_0.41", "--polar", "T2-TriUniform-ThinSurf", "--values", "4",
+                       "--ext", "decamber=1", "--save", path("dec.fl5"), "--strip-csv", strips});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject res = r.json["results"].toArray().at(0).toObject();
+    QJsonObject dec = res["decamber"].toObject();
+    QVERIFY(dec["branches"].toArray().size()>=3);  // attached, 2D, stalled
+    QVERIFY(!dec["stored_start"].toString().isEmpty());
+    QVERIFY(dec["residual_history"].toArray().last().toDouble()<1.0);
+    QVERIFY(std::isfinite(res["CL"].toDouble()) && res["CL"].toDouble()>0.0);
+
+    QStringList header = cli::stripCsvHeader("alpha_deg");
+    int const iD1 = header.indexOf("decamber1_deg"), iFlags = header.indexOf("flags");
+    int nDec = 0;
+    for(QString const &line : QString::fromUtf8(fileBytes(strips)).split('\n', Qt::SkipEmptyParts).mid(1))
+    {
+        QStringList f = line.split(',');
+        bool bOk = false;
+        double d1 = f.at(iD1).toDouble(&bOk);
+        QVERIFY2(bOk && std::isfinite(d1), qPrintable(line));
+        if(f.at(iFlags).toInt() & StripExt::Decambered) nDec++;
+    }
+    QVERIFY(nDec>0);
 }
 
 

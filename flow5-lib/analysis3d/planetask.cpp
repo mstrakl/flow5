@@ -69,6 +69,7 @@
 #include <vortex.h>
 #include <xfoiltask.h>
 #include <sweepcorrection.h>
+#include <decambering.h>
 
 
 bool PlaneTask::s_bViscInitTwist = false;
@@ -160,6 +161,24 @@ bool PlaneTask::initializeTask()
     // allocate virtual twist angles
     m_gamma.resize(m_pPlane->nStations());
     std::fill(m_gamma.begin(), m_gamma.end(), 0);
+    // decambering (decamber=1): aft decambering angles and reports
+    m_Decamber2.assign(m_pPlane->nStations(), 0.0);
+    m_DecClamped.assign(m_pPlane->nStations(), 0);
+    m_DecAlpha0.assign(m_pPlane->nStations(), 0.0);
+    m_DecAlphaEff.assign(m_pPlane->nStations(), std::nan(""));
+    m_DecJ3D = decambering::Jacobian3D();
+    m_DecReports.clear();
+    if(m_ViscExt.m_DecamberMode==1 && m_ViscExt.propActive())
+    {
+        traceStdLog("Viscous extension decamber=1 not applied: it cannot be combined with the propeller slipstream (prop=1)\n\n");
+        m_bWarning = true;
+    }
+    else if(m_ViscExt.m_DecamberMode==1 && !decamberT6Active() && !decamberT12Active())
+    {
+        traceStdLog("Viscous extension decamber=1 not applied: it needs a viscous T1/T2 polar or a viscous T6 polar with the viscous loop, "
+                    "an xfl-type plane and no vorton wake for T1/T2\n\n");
+        m_bWarning = true;
+    }
 
     traceStdLog(m_pPlane->name() + EOLstr);
     traceStdLog(m_pPlPolar->name()+"\n\n");
@@ -713,6 +732,13 @@ bool PlaneTask::T6Loop()
 
     // initialize for the first operating point
     std::fill(m_gamma.begin(), m_gamma.end(), 0);
+    if(decamberT6Active() && int(m_DecStart1.size())==m_pPlane->nStations() && int(m_DecStart2.size())==m_pPlane->nStations())
+    {
+        // decambering continued from another run (hysteresis sweep)
+        m_gamma = m_DecStart1;
+        m_Decamber2 = m_DecStart2;
+        bConvergedLast = true;
+    }
 
     double AlphaStab(0.0), BetaStab(0.0), QInfStab(1.0);
 
@@ -809,6 +835,12 @@ bool PlaneTask::T6Loop()
             m_pP3A->setTriMesh(m_pPlane->triMesh());
         }
 
+        if(decamberT6Active())
+        {
+            makeDecamberPanelMap(m_Alpha, m_Beta, m_Phi);
+            m_DecJ3D = decambering::Jacobian3D(); // new geometry: the 3D Jacobian is rebuilt at the first decambering step
+        }
+
 
         traceStdLog(log);
 
@@ -880,6 +912,7 @@ bool PlaneTask::T6Loop()
 
         // start the roll-up iterations
         if(s_bViscInitTwist || !bConvergedLast)     std::fill(m_gamma.begin(), m_gamma.end(), 0);
+        if(s_bViscInitTwist || !bConvergedLast)     std::fill(m_Decamber2.begin(), m_Decamber2.end(), 0.0);
 
 
         traceStdLog("      Starting wake iterations\n");
@@ -898,7 +931,8 @@ bool PlaneTask::T6Loop()
             {
                 Vector3d VInf(objects::windDirection(AlphaStab, BetaStab)*m_QInf);
                 std::fill(VField.begin(), VField.end(), VInf);
-                if(m_pPlane->isXflType())  addTwistedVelField(m_QInf, AlphaStab, VField);
+                if(decamberT6Active())          addDecamberVelField(VField);
+                else if(m_pPlane->isXflType())  addTwistedVelField(m_QInf, AlphaStab, VField);
 
                 // add the vorton induced velocities to the velocity field
                 for(unsigned int iv=0; iv<VField.size(); iv++) VField[iv] += VVPW.at(iv);
@@ -970,7 +1004,20 @@ bool PlaneTask::T6Loop()
                 if(m_pPlPolar->isViscous() && m_pPlPolar->bViscousLoop())
                 {
                     std::string strerr;
-                    if(updateVirtualTwist(QInfStab, error, strerr))
+                    bool bVTwistOK = false;
+                    if(decamberT6Active())
+                    {
+                        // two-mode decambering (decamber=1) instead of the virtual twist update, at the current speed
+                        m_DecAlpha = 0.0; // the mesh has been rotated, x-aligned wind as computeInducedForces above
+                        m_DecBeta  = 0.0;
+                        m_DecQInf  = QInfStab;
+                        m_DecVInf  = objects::windDirection(AlphaStab, BetaStab)*QInfStab;
+                        m_pDecVVPW = &VVPW;
+                        bVTwistOK = decamberStep(m_Ctrl, QInfStab, inl==0, error, strerr);
+                        if(bVTwistOK) traceStdLog(strerr);
+                    }
+                    else bVTwistOK = updateVirtualTwist(QInfStab, error, strerr);
+                    if(bVTwistOK)
                     {
                         str = std::format("         iter={:3d}   error={:9.5f}", inl+1, error);
                         str += DEGstr + "   ";
@@ -2000,6 +2047,7 @@ PlaneOpp *PlaneTask::createPlaneOpp(double ctrl, double alpha, double beta, doub
                 }
             }
         }
+        if(decamberT6Active() || decamberT12Active()) storeDecamberExt(pPOpp);
     }
 
     WingOpp *pWOpp(nullptr);
@@ -2312,6 +2360,16 @@ bool PlaneTask::T123458Loop()
 
     if(isCancelled()) return true;
 
+    if(decamberT12Active())
+    {
+        makeDecamberPanelMap(0.0, 0.0, 0.0);
+        if(int(m_DecStart1.size())==m_pPlane->nStations() && int(m_DecStart2.size())==m_pPlane->nStations())
+        {
+            m_gamma = m_DecStart1; // decambering continued from another run (hysteresis sweep)
+            m_Decamber2 = m_DecStart2;
+        }
+    }
+
     m_nRHS = int(m_T8Opps.size());
     strange = std::format("   Calculating {:d} operating point", m_nRHS);
     if(m_nRHS>1) strange +="s";
@@ -2399,6 +2457,20 @@ bool PlaneTask::T123458Loop()
         if(m_QInf<0) continue;
 
         if(m_bPropActive && !solvePropSlipstream(m_Alpha, m_Beta, m_pPlPolar->mass())) continue; // item 8: re-solves with the slipstream, sets m_QInf for T2/T3
+        bool bDecambered = false;
+        if(decamberT12Active())
+        {
+            traceStdLog("       Solving the decambering...\n");
+            std::string declog;
+            bDecambered = decamberT12Point(mass, declog);
+            traceStdLog(declog);
+            if(!bDecambered)
+            {
+                traceStdLog("       Decambering failed, skipping the operating point\n\n");
+                m_bError = true;
+                continue;
+            }
+        }
 
         scaleResultsToSpeed(1.0, m_QInf);
 
@@ -2416,6 +2488,7 @@ bool PlaneTask::T123458Loop()
 
         m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal);
         if(m_bPropActive) addPropToCpInputs(VInf, VLocal);
+        if(bDecambered) VLocal = m_DecULocal; // the local velocities of the decambered solution
         m_pPA->computeOnBodyCp(VInf, VLocal, m_pPA->m_Cp);
         if(m_bPropActive) correctPropCp(m_Alpha, m_Beta, m_pPA->m_Cp);
         if (isCancelled()) return true;
@@ -3558,13 +3631,17 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
             else
             {
                 double aoa_effective = sd.m_Alpha_0.at(m) + (ClLocal/2.0/PI) *180.0/PI - m_gamma.at(iStation0+m);
+                // decambering: the effective angle of the decambering solution, with its zero-lift angle (decambering.h)
+                bool const bDecambered = m_ViscExt.m_DecamberMode==1 && iStation0+m<int(m_DecAlphaEff.size()) && std::isfinite(m_DecAlphaEff.at(iStation0+m));
+                if(bDecambered) aoa_effective = m_DecAlphaEff.at(iStation0+m);
 
                 if(sweepSec.m_bActive)
                 {
                     // ASSUMPTION: Cd of the swept strip = Cd of the normal section (no cos factor), see viscous_extensions.md section 1
                     double aoa_swept = sd.m_Alpha_0.at(m) + sweepSec.angleFromLift_deg(ClLocal) - m_gamma.at(iStation0+m);
                     double alpha0Normal = Objects2d::getZeroLiftAngle(surf.foilA(), surf.foilB(), ReLookup, tau);
-                    aoa_effective = sweepSec.normalAlpha(aoa_swept, sd.m_Alpha_0.at(m), alpha0Normal);
+                    if(bDecambered) aoa_effective = sweepSec.normalAlpha(m_DecAlphaEff.at(iStation0+m), m_DecAlpha0.at(iStation0+m), alpha0Normal);
+                    else            aoa_effective = sweepSec.normalAlpha(aoa_swept, sd.m_Alpha_0.at(m), alpha0Normal);
                 }
 
                 bool bOutVar = false;

@@ -177,6 +177,10 @@ std::vector<StripOverlayVariable> const &stripoverlay::variables()
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_VRatio, m);}},
         {tr("Cl margin"),        QString(),   tr("Clmax_2D(Re) - Cl of the strip (stall diagnostics); 0 where not computed"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_ClMargin, m);}},
+        {tr("Decambering delta1"), tr("deg"), tr("Full-chord decambering angle, positive = more lift (two-mode decambering, decamber=1)"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_Decamber1_deg, m);}},
+        {tr("Decambering delta2"), tr("deg"), tr("Aft decambering angle behind x/c = 0.8, positive trailing edge down (two-mode decambering, decamber=1)"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_Decamber2_deg, m);}},
         {tr("Flags"),            QString(),   tr("Highest-priority flag of the strip, by increasing priority: BL captured, "
                                                  "sweep corrected, polar lookup clamped, Cl margin below the limit, "
                                                  "stall cell, leading edge stall"), flagOverlayCategories(),

@@ -1225,12 +1225,16 @@ void XPlane::fillWOppCurve(PlanePolar const*pWPolar, PlaneOpp const *pPOpp, int 
         case 23:  // LESP
         case 24:  // Tail dynamic pressure ratio
         case 25:  // Cl margin to the local 2D Clmax
+        case 28:  // Decambering delta1, deg
+        case 29:  // Decambering delta2, deg
         {
             std::vector<double> const &ext = iVar==20 ? SD.m_Ext.m_Sweep_deg
                                            : iVar==21 ? SD.m_Ext.m_ReNormal
                                            : iVar==22 ? SD.m_Ext.m_dClda2D
                                            : iVar==23 ? SD.m_Ext.m_LESP
                                            : iVar==25 ? SD.m_Ext.m_ClMargin
+                                           : iVar==28 ? SD.m_Ext.m_Decamber1_deg
+                                           : iVar==29 ? SD.m_Ext.m_Decamber2_deg
                                            :            SD.m_Ext.m_EtaT;
             if(int(ext.size())!=nstation) break;
             for (int i=0; i<nstation; i++)

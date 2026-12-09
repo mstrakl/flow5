@@ -16,7 +16,8 @@ The options are application settings, not part of the analysis definition.
 | Key | Values | Default | Item |
 |---|---|---|---|
 | `sweep` | `1/0`, `true/false`, `on/off` | 0 | 1 Sweep correction |
-| `decamber` | integer, 0 = upstream virtual twist loop | 0 | 2 Decambering |
+| `decamber` | integer: 0 = upstream virtual twist loop, 1 = two-mode decambering with Newton | 0 | 2 Decambering |
+| `hysteresis` | bool; CLI run-polar only: run the values up, then down on a copy "<polar> down" | 0 | 6 Hysteresis sweep (section 2) |
 | `bl` | bool | 0 | 4 BL visualisation |
 | `tailwake` | bool | 0 | 5 Tail wake, eta_t output only |
 | `tailwake_apply` | bool | 0 | 5 Tail wake, apply eta_t to the tail forces |
@@ -38,21 +39,20 @@ extensions were used: keep the CLI JSON output, or note the settings, with the r
 
 The extensions add per-strip results to the span distributions of the operating points (`SpanDistribs::m_Ext`,
 `StripExt` in `flow5-lib/api/viscext.h`): local sweep (deg), Reynolds number normal to the quarter-chord line,
-2D lift slope dCl/dalpha (1/deg), leading edge suction parameter LESP, tail dynamic pressure ratio eta_t, and a
-bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected, 16 BL captured, 32 small Cl margin).
+2D lift slope dCl/dalpha (1/deg), leading edge suction parameter LESP, tail dynamic pressure ratio eta_t, decambering angles
+delta1 and delta2 (deg), and a bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected,
+16 BL captured, 32 small Cl margin, 64 decambered).
 
 - They are **run-time only, not saved** with the operating points: a reloaded project has none.
-- GUI: span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*, *2D dCl/dalpha (1/deg)*,
-  *LESP*, *Tail dyn. pressure ratio eta_t*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)*; the curves are empty when no extension computed them.
+- GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*,
+  *2D dCl/dalpha (1/deg)*, *LESP*, *Tail dyn. pressure ratio eta_t*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)*,
+  *Slipstream speed ratio V/Vinf*, *Decambering delta1 (deg)*, *Decambering delta2 (deg)*; the curves are empty when no
+  extension computed them.
 - CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
   variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
-  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `v_ratio` (item 8), `flags`.
-- GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*, *2D dCl/dalpha (1/deg)*,
-  *LESP*, *Tail dyn. pressure ratio eta_t*; the curves are empty when no extension computed them.
-- CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
-  variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
-  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `v_ratio`, `flags`,
-  then the BL columns of item 4.
+  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `v_ratio`
+  (item 8), `flags`, then the BL columns of item 4, then `decamber1_deg`, `decamber2_deg` (item 2), and `branch` with
+  `hysteresis=1`.
   The extension columns are empty cells when not computed. `converged` is `SpanDistribs::m_bConverged` as upstream
   sets it: meaningful for on-the-fly XFoil polars only; with interpolated foil polars it stays 0 for every strip.
 
@@ -130,7 +130,137 @@ Applying 1/cos L to Cl/(2 pi) directly would lower the lift by cos L even in the
 
 ## 2 Decambering
 
-Planned.
+`decamber=1` cannot be combined with the propeller slipstream (`prop=1`, CLI `--props`): refused when parsing the
+options; the library does not apply the decambering (task warning) if both are set.
+
+Option `decamber` (CLI `--ext decamber=1`; GUI *Viscous extensions...*, *Viscous loop method: Two-mode decambering, Newton*).
+`decamber=0` (default): upstream virtual twist loop, results bit for bit those of upstream.
+
+With `decamber=1` each strip gets two decambering angles, solved so that the strip's lift **and** pitching moment match the
+foil polars. This gives post-linear Cm (pitching moment and hinge moments from the decambered pressures, used by T6) and
+progressive spanwise stall, and exposes multiple solutions near stall.
+
+### Model
+
+Two-mode decambering after Mukherjee & Gopalarathnam (J. Aircraft 43(3), 2006) and the Newton iteration schemes of Paul &
+Gopalarathnam (2014). **ASSUMPTION**: neither paper was accessible when this was written (publisher/ResearchGate refused); the
+equations below are the standard thin-airfoil two-mode form, not checked against the papers' equation numbers.
+The accessible later paper (Hosangadi & Gopalarathnam, arXiv 2006.00107, sec. 4 and 6.4) uses Cl and Cm residuals about c/4,
+rotates the panel normals in place and reuses the influence matrix, as done here.
+
+- delta1: rotation of the whole strip chord (the upstream virtual twist), degrees, positive = more lift.
+- delta2: rotation of the strip aft of the hinge x_h/c = 0.8 (`decambering::HINGE_XC`, ASSUMPTION), as a plain flap, degrees,
+  positive trailing edge down = more lift. Decambering after stall gives delta2 < 0 (and/or delta1 < 0).
+- Thin-airfoil flap theory (Katz & Plotkin, *Low-Speed Aerodynamics*, 2nd ed., sec. 5.4; Abbott & von Doenhoff, sec. 8.4),
+  theta_h = acos(1 - 2 x_h/c) = 2.214 rad for x_h/c = 0.8, per radian:
+  - dCl/d(delta1) = 2 pi, dCm_c4/d(delta1) = 0
+  - dCl/d(delta2) = 2 (pi - theta_h + sin theta_h) = 3.455
+  - dCm_c4/d(delta2) = -1/2 sin theta_h (1 - cos theta_h) = -0.640
+- Effective angle of the strip (as the upstream virtual twist loop, `updateVirtualTwist`): the 3D strip lift without the lift
+  of the decambering, as an angle from zero lift:
+  alpha_eff = alpha_0 + Cl_3D / a - delta1 - dCl/d(delta2) / (2 pi) delta2, a = 2 pi per radian (2 pi cos(Lambda) with `sweep=1`).
+- Residuals per strip: R_Cl = Cl_3D - Cl_2D(alpha_eff, Re), R_Cm = Cm_3D - Cm_2D(alpha_eff, Re). Cl_3D is the strip lift
+  coefficient of the far-field force (`inducedForce`, as the upstream loop), Cm_3D the strip pitching moment about its c/4 from
+  the panel pressures (`panel3/4ComputeStrips`, `SpanDistribs::m_CmC4`). Cl_2D, Cm_2D are interpolated on the polar mesh
+  (`Objects2d::getPlrPointFromAlpha`, variables CL and CM); with `sweep=1` through the same normal-section conversion as the
+  other lookups (Cm_2D of the normal section, not scaled, as the LLT).
+
+### How it enters the linear problem
+
+As the upstream virtual twist: the onset velocity of the strip's panels is rotated (delta1 for all panels of the strip, plus
+delta2 for the panels whose centroid is aft of x_h/c), which is to first order the boundary condition of panels rotated the
+other way. The rotation axis is the strip's span axis (chord x normal), so that the sign is "more lift" on every surface; the
+matrix and its LU factorisation are unchanged, one 3D evaluation = one RHS + one back-substitution + far-field forces + Cp.
+Strips of surfaces within 60 deg of vertical (fins, |n_z| < 0.5, ASSUMPTION) are not decambered: their Cl (lift) does not
+respond to the rotation and the Newton matrix would be singular.
+
+### Newton solver
+
+Unknowns: [delta1; delta2] of all decambered strips together (2n). Jacobian J = J3D - [dCl_2D/dalpha; dCm_2D/dalpha] d(alpha_eff)/d(delta):
+
+- J3D = d[Cl_3D; Cm_3D]/d[delta1; delta2], by forward differences of the full 3D solution (2n + 1 back-substitutions with the
+  same LU, step 1 deg). Chosen instead of the Paul & Gopalarathnam diagonal approximation because the strip-to-strip coupling is
+  strong: a single strip's lift responds to its own rotation at about 0.01 /deg on the Evis wing, against 0.11 /deg in 2D, so a
+  diagonal 2D Jacobian would overshoot by a factor of about 10. The 3D response is linear in delta, so J3D is computed once per
+  operating point (T6: new mesh at each point) or once per run (T1/T2: same mesh; recomputed if a solve does not converge).
+  Evis (78 strips): 157 solutions, about 10 s.
+- 2D slopes: central differences on the polar mesh, +-0.25 deg.
+- Damping: largest change 5 deg per step; backtracking line search on |R|_2 (halving to 1/16, Armijo 1e-4); angles bounded
+  to +-45 deg. Convergence: max |R_Cl| < 1e-4 and max |R_Cm| < 1e-4; at most 40 iterations. Constants in `decambering.h`.
+- Residual history (max(|R_Cl|/1e-4, |R_Cm|/1e-4) per iteration) in the task log and the CLI JSON.
+
+### Start guesses, branches
+
+At each operating point Newton is started from: *continuation* (the previous point's angles, when not all zero), *attached*
+(delta = 0), *2D* (delta1 of each strip from its 2D Cl at its attached effective angle) and *stalled* (the same at at least 2 deg
+beyond the strip's 2D stall angle). Converged solutions whose strip-integrated CL differ by more than 1e-3 are distinct branches;
+the stored operating point is the first converged in the order continuation, attached, 2D, stalled (so a sweep follows its
+branch). With more than one distinct branch the log says "the result depends on the start guess" and a task warning is set.
+Branch CL and Cm in the reports are strip estimates (sum of strip lifts, and strip Cm_c4 plus lift moment about the CoG along x);
+the stored point has the full forces and moments.
+
+### Effective angle and zero-lift angle
+
+`decamber=1` uses the zero-lift angle of the attached branch of the interpolated 2D polar: the sign change of Cl found walking
+from alpha = 0 towards zero lift (0.25 deg steps, +-25 deg). Upstream `Objects2d::getZeroLiftAngle` takes the first sign change from
+the start of each polar, which on the Evis project picks a negative-stall crossing for NACA 6412/4412 at low Re (alpha_0 = -13.7
+deg instead of about -4.4 deg), shifting alpha_eff by about 9 deg. The drag lookup of a decambered strip (alpha-driven branch of
+`computeViscousDrag`) uses the stored alpha_eff of the decambering solution.
+
+### Where it is applied
+
+| Analysis | decamber=1 |
+|---|---|
+| T6 (viscous, viscous loop on) | replaces `updateVirtualTwist` in the viscous loop: one multi-start Newton per point, then single-start continuation at each loop iteration until the angles change by less than the viscous loop precision (speed balancing of adjusted-velocity polars kept) |
+| T1, T2 (viscous, no vorton wake) | new loop after the linear solution: Newton at the point's speed; T2: fixed point on the balance speed (relative tolerance 1e-4, 10 iterations) |
+| T7 | not affected: trim and derivatives use the linear solution; the viscous drag lookup is unchanged |
+| T3-T5, T8, LLT, inviscid | not applied; the task log says so |
+
+Cp, Cm, hinge moments and the span distributions of the stored point are those of the decambered solution. Stability
+derivatives of T1/T2 points stay those of the linear solution.
+
+### Hysteresis sweep (item 6)
+
+`run-polar ... --range a b s --ext decamber=1,hysteresis=1`: the values are run in increasing order on the polar, then in
+decreasing order on a copy named "<polar> down" (spec copied, saved in the project; refused if it already exists), starting
+from the angles of the last up point (continuation). JSON: `"results"` and `"up"` (increasing), `"down"` (decreasing),
+`"down_polar"`, `"missing_values_down"`; each point has `"branch"` and, with decambering, `"decamber"`:
+`{"branches":[{"start","CL","Cm","converged","distinct","iterations"}], "stored_start", "start_dependent", "residual_history", "clamped_strips"}`.
+CSV and strip CSV get a last column `branch` (up/down). Without `hysteresis` the CSV has no branch column.
+
+### Per-strip results
+
+`StripExt::m_Decamber1_deg`, `m_Decamber2_deg` (span graph variables *Decambering delta1 (deg)*, *Decambering delta2 (deg)*;
+strip CSV `decamber1_deg`, `decamber2_deg`), flag `Decambered` (64), and `Clamped` (1) when the 2D lookup at the solution was
+outside the polar mesh.
+
+### Conventions and assumptions
+
+| Item | Choice | Risk if wrong |
+|---|---|---|
+| Hinge x_h/c | 0.8 (ASSUMPTION) | changes the split between delta1 and delta2 and the Cm sensitivity (-0.64/rad); CL little affected |
+| Model equations | thin-airfoil two-mode form, papers not checked (ASSUMPTION) | formulation details (e.g. Cm reference) may differ from the papers |
+| alpha_eff | upstream convention alpha_0 + Cl/(2 pi) - delta terms; alpha_0 of the attached branch | a wrong alpha_0 shifts every strip's operating point |
+| 3D Cm | panel pressures about the strip c/4 (inviscid) | coarse chordwise meshes put the load centre aft (Evis: Cm_3D about -0.08 Cl from c/4); the decambering absorbs it as delta2 |
+| Fins | not decambered (|n_z| < 0.5) | sideslip post-stall of fins not modelled |
+| Clamping | outside the polar mesh the lookup is clamped (flat Cl, Cm): beyond the last polar point there is no stall drop to find | post-stall needs polars computed past Clmax |
+
+### Limitations
+
+- The decambering corrects only the strip-wise lift and moment; drag, transition and Cp shape are not from a boundary layer.
+- Results past the polar mesh are clamped (strip flag 1, count in the log and JSON `clamped_strips`).
+- Multiple solutions: only the four start guesses are tried; unstable branches are not searched for.
+- Not serialized: the decambering angles of a reloaded project are lost (as all extension results).
+
+### Validation
+
+- `tst_flow5lib`: thin-airfoil sensitivities (theta_h, 3.455, -0.640); dense solver; synthetic lifting-line wing with a linear polar
+  converges back to delta = 0 from a wrong start; synthetic stall polar with a strong drop gives two distinct branches, the
+  stalled one with delta1 < 0 and CL below the linear value; fixture plane viscous T1: decamber=0 runs identical and without strip
+  results; linear 2D polar keeps CL within 1e-3 of decamber=0; stall polar at alpha 16 lowers CL and gives delta1 < 0.
+- `tst_cli`: `runPolarHysteresisShape` (up/down arrays, branch columns, down polar, refusal), `runPolarDecamberViscous`
+  (FLOW5_TEST_EVIS; branches, residual history, strip columns).
+- Demo on the Evis copy: results/overnight/item2/ (table and figures; see the item report).
 
 ## 3 Ncrit/Tu band
 

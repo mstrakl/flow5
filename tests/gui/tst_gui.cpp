@@ -526,8 +526,9 @@ void TestGui::viscExtDlgRoundTripsOptions()
     }
 
     // the extension results are span graph variables, appended after the upstream ones
-    QCOMPARE(PlaneOpp::variableCount(), 28);
+    QCOMPARE(PlaneOpp::variableCount(), 30);
     QCOMPARE(PlaneOpp::variableName(26), std::string("Stall flags (bitmask)"));
+    QCOMPARE(PlaneOpp::variableName(28), std::string("Decambering delta1 (deg)"));
     QCOMPARE(PlaneOpp::variableName(19), std::string("Circulation"));
     QCOMPARE(PlaneOpp::variableName(20), std::string("Local sweep (deg)"));
 

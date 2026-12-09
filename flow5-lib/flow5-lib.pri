@@ -135,6 +135,7 @@ HEADERS += \
     api/sweepcorrection.h \
     api/stalldiag.h \
     api/ncritband.h \
+    api/decambering.h \
     api/viscext.h \
     api/bodybl.h \
     api/vortex.h \
@@ -158,6 +159,7 @@ SOURCES += \
     analysis3d/p4analysis.cpp \
     analysis3d/panelanalysis.cpp \
     analysis3d/planetask.cpp \
+    analysis3d/planetaskdecamber.cpp \
     analysis3d/tailwake.cpp \
     analysis3d/propslipstream.cpp \
     analysis3d/planetask_prop.cpp \
@@ -218,6 +220,7 @@ SOURCES += \
     objects3d/analysis3d/polar3d.cpp \
     objects3d/analysis3d/spandistribs.cpp \
     objects3d/analysis3d/sweepcorrection.cpp \
+    objects3d/analysis3d/decambering.cpp \
     objects3d/analysis3d/stabderivatives.cpp \
     objects3d/analysis3d/stalldiag.cpp \
     objects3d/analysis3d/ncritband.cpp \

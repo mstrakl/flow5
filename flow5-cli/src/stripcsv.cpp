@@ -115,6 +115,8 @@ namespace
             {"bubble_len_bot", [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.bubbleLengthBot();});}},
             {"theta_te",       [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.thetaTE;});}},   // theta_top+theta_bot at the TE, /c
             {"h_te",           [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.hTE;});}},
+            {"decamber1_deg", [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_Decamber1_deg, m);}}, // full-chord decambering delta1
+            {"decamber2_deg", [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_Decamber2_deg, m);}}, // aft decambering delta2, TE down
         };
         return columns;
     }
@@ -131,8 +133,14 @@ QStringList cli::stripCsvHeader(QString const &variableKey)
 
 QString cli::stripCsvText(QString const &variableKey, std::vector<StripCsvPoint> const &points)
 {
+    // hysteresis sweep: a last column with the branch (up/down) when the points have one
+    bool bBranch = false;
+    for(StripCsvPoint const &pt : points) if(!pt.branch.isEmpty()) bBranch = true;
+
     QStringList lines;
-    lines << stripCsvHeader(variableKey).join(',');
+    QStringList header = stripCsvHeader(variableKey);
+    if(bBranch) header << "branch";
+    lines << header.join(',');
     for(StripCsvPoint const &pt : points)
     {
         if(!pt.pOpp) continue;
@@ -145,6 +153,7 @@ QString cli::stripCsvText(QString const &variableKey, std::vector<StripCsvPoint>
             {
                 QStringList row = {number(pt.key), wingName, QString::number(m)};
                 for(StripColumn const &c : stripColumns()) row << c.value(sd, m);
+                if(bBranch) row << pt.branch;
                 lines << row.join(',');
             }
         }

@@ -58,7 +58,8 @@ std::vector<std::string> PlaneOpp::s_POppVariables = { "Local lift coef.", "Loca
                                           "Local sweep (deg)", "Reynolds normal to c/4", "2D dCl/dalpha (1/deg)",
                                           "LESP", "Tail dyn. pressure ratio eta_t",
                                           "Cl margin to 2D Clmax", "Stall flags (bitmask)",
-                                          "Slipstream speed ratio V/Vinf"}; // viscous extensions, StripExt (viscext.h)
+                                          "Slipstream speed ratio V/Vinf",
+                                          "Decambering delta1 (deg)", "Decambering delta2 (deg)"}; // viscous extensions, StripExt (viscext.h)
 
 
 
@@ -111,7 +112,8 @@ void PlaneOpp::setVariableNames()
                        "Local sweep (deg)", "Reynolds normal to c/4", "2D dCl/dalpha (1/deg)",
                        "LESP", "Tail dyn. pressure ratio eta_t",
                        "Cl margin to 2D Clmax", "Stall flags (bitmask)",
-                       "Slipstream speed ratio V/Vinf"}; // viscous extensions, StripExt (viscext.h)
+                       "Slipstream speed ratio V/Vinf",
+                       "Decambering delta1 (deg)", "Decambering delta2 (deg)"}; // viscous extensions, StripExt (viscext.h)
 }
 
 

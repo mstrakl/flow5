@@ -38,6 +38,7 @@ namespace cli
     {
         double key;               /**< alpha (deg), speed (m/s), beta (deg) or control parameter, as the polar's variable */
         PlaneOpp const *pOpp;
+        QString branch = QString(); /**< hysteresis sweep: "up" or "down"; empty otherwise (no branch column) */
     };
 
     /** The column names of the per-strip CSV; the first column is the polar's variable */

@@ -72,8 +72,9 @@ struct FL5LIB_EXPORT ViscExtOptions
         bool m_bSweepCorrection = false;    /**< key "sweep" */
 
         // item 2: decambering
-        int m_DecamberMode = 0;             /**< key "decamber"; 0 = upstream virtual twist loop */
-        static constexpr int s_DecamberModeMax = 0; /**< the largest implemented decambering mode */
+        int m_DecamberMode = 0;             /**< key "decamber"; 0 = upstream virtual twist loop, 1 = two-mode decambering with Newton (decambering.h) */
+        static constexpr int s_DecamberModeMax = 1; /**< the largest implemented decambering mode */
+        bool m_bHysteresis = false;         /**< key "hysteresis" (item 6 hysteresis sweep): CLI run-polar runs the range up then down; does not change a single point's result */
 
         // item 3: Ncrit/Tu band (ncritband.h); run by the drivers (CLI run-polar, GUI analysis) as extra polars
         enum NcritBandMode {NcritBandOff=0, NcritBandDLR=1};
@@ -121,7 +122,8 @@ struct FL5LIB_EXPORT StripExt
             LEStall        = 4,  /**< the leading edge suction parameter exceeds the critical value */
             SweepCorrected = 8,  /**< the sweep correction was applied */
             BLCaptured     = 16, /**< boundary layer data was captured for the strip */
-            StallMargin    = 32  /**< the strip's Cl is within StallDiag::s_ClMarginThreshold of the local 2D Clmax */
+            StallMargin    = 32, /**< the strip's Cl is within StallDiag::s_ClMarginThreshold of the local 2D Clmax */
+            Decambered     = 64  /**< two-mode decambering was solved for the strip (m_Decamber1_deg, m_Decamber2_deg) */
         };
 
     public:
@@ -145,6 +147,8 @@ struct FL5LIB_EXPORT StripExt
         std::vector<double> m_VRatio;       /**< item 8: |V_inf + v_prop|/V_inf at the strip's quarter-chord point, dimensionless; 1 outside the slipstream (resize() sets 1) */
         std::vector<Vector3d> m_VSlip;      /**< item 8: propeller induced velocity at the strip's quarter-chord point divided by V_inf, body axes; used in the Kutta-Joukowski strip force */
         std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
+        std::vector<double> m_Decamber1_deg;/**< decambering: full-chord rotation delta1, in degrees, positive = more lift */
+        std::vector<double> m_Decamber2_deg;/**< decambering: aft (x/c > 0.8) flap-like rotation delta2, in degrees, positive trailing edge down */
 
         // item 5: pressure force of the strip, kept to scale it by eta_t (filled by panel3/panel4ComputeStrips when sized)
         std::vector<Vector3d> m_PanelForce;  /**< force of the panel pressures on the strip, in N/q and in body axes */

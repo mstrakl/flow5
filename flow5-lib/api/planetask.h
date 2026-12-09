@@ -35,6 +35,7 @@
 #include <vorton.h>
 #include <viscext.h>
 #include <bodybl.h>
+#include <decambering.h>
 
 class Plane;
 class PlaneXfl;
@@ -99,6 +100,16 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         /** the default viscous extension options of new tasks, set by the GUI settings or the CLI; all off = upstream results */
         static ViscExtOptions s_ViscExt;
 
+        /**
+         * Decambering (decamber=1): start the first operating point from these decambering angles, one per plane station, in degrees
+         * (continuation from another run, e.g. the hysteresis down sweep); ignored if the sizes do not match the plane's stations.
+         */
+        void setDecamberStart(std::vector<double> const &d1_deg, std::vector<double> const &d2_deg) {m_DecStart1=d1_deg; m_DecStart2=d2_deg;}
+        /** the decambering angles of the last solved operating point, one per plane station, in degrees */
+        void decamberState(std::vector<double> &d1_deg, std::vector<double> &d2_deg) const {d1_deg=m_gamma; d2_deg=m_Decamber2;}
+        /** the decambering reports, one per operating point for which the decambering was solved, in the order of computation */
+        std::vector<decambering::PointReport> const &decamberReports() const {return m_DecReports;}
+
     private:
         bool T123458Loop();
         bool T6Loop();
@@ -132,6 +143,17 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         void makeVortonRow(int qrhs) override;
 
         bool updateVirtualTwist(double QInf, double &error, std::string &log);
+
+        // decambering (viscous extension decamber=1), see decambering.h
+        bool decamberT6Active() const;
+        bool decamberT12Active() const;
+        void makeDecamberPanelMap(double alpha, double beta, double phi);
+        void addDecamberVelField(std::vector<Vector3d> &VField) const;
+        bool decamberEval3D(std::vector<double> const &d1, std::vector<double> const &d2, std::vector<double> &Cl, std::vector<double> &Cm);
+        decambering::Problem makeDecamberProblem(double QInf, std::string &log);
+        bool decamberStep(double opp, double QInf, bool bMultiStart, double &error, std::string &log);
+        bool decamberT12Point(double mass, std::string &log);
+        void storeDecamberExt(PlaneOpp *pPOpp) const;
 
         bool setLinearSolution();
 
@@ -208,6 +230,23 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         std::vector<Vector3d> m_PropW;                 /**< per panel: propeller induced velocity / V_inf at the collocation point, body axes */
         std::vector<double> m_PropDHq;                 /**< per panel: total pressure jump of the slipstream / q_inf */
         std::vector<Vector3d> m_PropVLocal;            /**< perturbation surface velocities of the slipstream's doublets at unit speed, panel local axes, layout of combineLocalVelocities() */
+        // decambering (decamber=1); the full-chord angle delta1 is m_gamma
+        std::vector<double> m_Decamber2;      /**< aft decambering angle delta2 of each plane station, in degrees, positive trailing edge down */
+        std::vector<int> m_DecStations;       /**< plane stations solved by the decambering (surfaces not close to vertical) */
+        std::vector<int> m_DecPanelStrip;     /**< for each panel, its plane station, -1 if not decambered */
+        std::vector<char> m_DecPanelAft;      /**< for each panel, 1 if aft of the decambering hinge */
+        std::vector<Vector3d> m_DecStripAxis; /**< for each plane station, the rotation axis of the decambering (positive = more lift), mesh frame */
+        decambering::Jacobian3D m_DecJ3D;     /**< 3D Jacobian, reused while the geometry is unchanged */
+        std::vector<decambering::PointReport> m_DecReports;
+        std::vector<double> m_DecAlpha0;     /**< for each plane station, the zero-lift angle used by the decambering, in degrees */
+        std::vector<double> m_DecAlphaEff;   /**< for each plane station, the streamwise effective angle of the stored decambering solution, in degrees */
+        std::vector<int> m_DecClamped;        /**< for each plane station, 1 if the 2D lookup of the stored decambering solution was clamped */
+        std::vector<double> m_DecStart1, m_DecStart2; /**< start of the first point, see setDecamberStart */
+        std::vector<double> m_DecRHS;         /**< work vector: the doublet/vortex strengths of the decambered solution */
+        std::vector<Vector3d> m_DecULocal, m_DecVLocal, m_DecWLocal; /**< work vectors: local velocities of the decambered solution */
+        Vector3d m_DecVInf;                   /**< uniform onset velocity of the decambered solution, mesh frame */
+        std::vector<Vector3d> const *m_pDecVVPW = nullptr; /**< vorton wake velocities added to the onset velocity, or nullptr */
+        double m_DecAlpha = 0.0, m_DecBeta = 0.0, m_DecQInf = 1.0; /**< angles (deg) and speed of the force and strip computations */
 
     private:
         static bool s_bViscInitTwist;
