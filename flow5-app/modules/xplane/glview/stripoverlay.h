@@ -36,8 +36,11 @@
 #include <functional>
 #include <vector>
 
+#include <QColor>
 #include <QString>
 #include <QVector>
+
+class QPixmap;
 
 class PlaneXfl;
 class PlaneOpp;
@@ -46,17 +49,26 @@ class SpanDistribs;
 
 /**
  * A per-strip quantity which can colour the strips.
- * To add a quantity, append an entry to stripOverlayVariables() in stripoverlay.cpp: the combo box of the
+ * To add a quantity, append an entry to stripoverlay::variables() in stripoverlay.cpp: the combo box of the
  * 3D controls, the legend and the colour map follow.
  */
+struct StripOverlayCategory
+{
+    QString name;           /**< shown in the legend */
+    QColor colour;          /**< the colour of the strips of this category */
+};
+
+
 struct StripOverlayVariable
 {
     QString name;           /**< shown in the combo box and in the legend */
     QString unit;           /**< shown in the legend; empty for dimensionless quantities */
     QString toolTip;        /**< what the quantity is; for categorical quantities, the meaning of the values */
-    bool bCategorical;      /**< true for codes (e.g. flag bitmasks): the colour scale is the code's full range, not the data's */
-    double categoricalMax;  /**< the largest code of a categorical quantity; unused otherwise */
+    std::vector<StripOverlayCategory> categories; /**< empty for continuous quantities; otherwise value() is the
+                                                       index in this list and the legend lists the categories */
     std::function<double(SpanDistribs const &sd, int m)> value; /**< the value at strip m; NaN if not computed for this strip */
+
+    bool isCategorical() const {return !categories.empty();}
 };
 
 
@@ -84,4 +96,11 @@ namespace stripoverlay
      * @returns the number of segments
      */
     int makeBubbleLines(PlaneXfl const *pPlane, PlaneOpp const *pPOpp, bool bSeparation, QVector<float> &vertices);
+
+    /**
+     * Paints the legend of a categorical quantity into pix, in place of the colour gradient: the title and one
+     * colour box per category, right-aligned as ColourLegend::makeLegend() does.
+     * @param dpr the device pixel ratio of the view
+     */
+    void paintCategoricalLegend(StripOverlayVariable const &var, QPixmap &pix, double dpr);
 }

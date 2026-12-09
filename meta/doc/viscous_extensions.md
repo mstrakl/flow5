@@ -266,8 +266,12 @@ header and the JSON has a warning.
 **GUI** (plane operating point, 3D view, *Display* tab):
 
 - *Strip overlay* combo box: colours each strip, both sides, with a per-strip quantity, with a colour legend (name
-  and unit). Entries: local sweep (deg), Re normal to c/4, 2D dCl/dalpha (1/deg), LESP, eta_t, flags (bitmask,
-  scale 0..31), x_tr top/bottom, laminar separation top, bubble length top/bottom (x/c), theta_TE/c, H_TE. Strips
+  and unit). Entries: local sweep (deg), Re normal to c/4, 2D dCl/dalpha (1/deg), LESP, eta_t, Cl margin,
+  flags, x_tr top/bottom, laminar separation top, bubble length top/bottom (x/c), theta_TE/c, H_TE. *Flags* is
+  categorical: each strip takes the colour of its highest-priority flag, by increasing priority BL captured,
+  sweep corrected, polar clamped, Cl margin below the limit, stall cell, LE stall; the legend lists the flag names.
+  The sweep, Re normal, dCl/dalpha, LESP, eta_t and Cl margin arrays are 0 on strips where their option did not
+  compute them (e.g. Cl margin 0 does not mean "at stall" unless the stall diagnostics are on). Strips
   without a value are not coloured; with no data at all the legend says "no data". Off at start, not saved.
   Choosing an overlay turns off the Cp/Gamma/pressure colour maps (one legend). The table of entries is
   `stripoverlay::variables()` in `flow5-app/modules/xplane/glview/stripoverlay.cpp`: other items add a line there.
@@ -284,8 +288,10 @@ Limitations:
 
 Validation: lib tests `stripBLFindBubble` (synthetic Cf), `stripBLBlend`, `blCaptureOnTheFly` (fixture plane,
 10 m/s, alpha 4 deg: arrays non-empty, 0 <= xtr <= 1, 1.3 < H_TE < 10, bubble consistent with the sign of Cf,
-results identical with the option off); CLI test of the CSV headers; GUI tests (overlay with empty data, offscreen
-screenshots).
+results identical with the option off); CLI test of the CSV headers; GUI tests (overlay with empty data;
+`stripOverlayScreenshots`: on an OpenGL platform the overlays and the bubble lines must change at least 5000 and
+100 pixels of the view against the plain wing; sweep, LESP, eta_t and flags are checked with synthetic values;
+run with `scripts/gui_screens.sh`, which starts a private Xvfb, screenshots in `build/release/tests/gui_screens/screens/`).
 
 ## 5 Tail wake
 

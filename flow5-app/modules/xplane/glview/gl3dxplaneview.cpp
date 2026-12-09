@@ -646,12 +646,14 @@ void gl3dXPlaneView::glRenderPOppBasedBuffers()
             paintSegments(m_pglXPlaneBuffers->m_vboTrans,     W3dPrefs::s_TransStyle);
 
         // viscous extensions: strip overlay and laminar separation bubble lines
-        if(m_pPOpp3dControls->stripOverlay()>0 && m_vboStripOverlay.isCreated() && m_vboStripOverlay.size()>0)
+        // makeStripOverlay() creates these buffers only when they have vertices; QOpenGLBuffer::size() is not
+        // usable as a test here, it queries the buffer bound to the context and returns -1 when none is bound
+        if(m_pPOpp3dControls->stripOverlay()>0 && m_vboStripOverlay.isCreated())
             paintColourMap(m_vboStripOverlay, m_matModel);
         if(m_pPOpp3dControls->m_bBubbleLines)
         {
-            if(m_vboBLSep.isCreated()  && m_vboBLSep.size()>0)  paintSegments(m_vboBLSep,  POpp3dCtrls::bubbleSeparationColour(),   3.0f);
-            if(m_vboBLReat.isCreated() && m_vboBLReat.size()>0) paintSegments(m_vboBLReat, POpp3dCtrls::bubbleReattachmentColour(), 3.0f);
+            if(m_vboBLSep.isCreated())  paintSegments(m_vboBLSep,  POpp3dCtrls::bubbleSeparationColour(),   3.0f);
+            if(m_vboBLReat.isCreated()) paintSegments(m_vboBLReat, POpp3dCtrls::bubbleReattachmentColour(), 3.0f);
         }
         if(m_pPOpp3dControls->m_bDownwash)
         {
@@ -1151,6 +1153,7 @@ void gl3dXPlaneView::resizeGL(int w, int h)
 
     m_ColourLegend.resize(100.0f, float(height())*3.0/5.0, devicePixelRatioF());
     m_ColourLegend.makeLegend();
+    s_bResetglStripOverlay = true; // remakes the strip overlay's legend, which may be categorical
 }
 
 
@@ -2723,6 +2726,7 @@ void gl3dXPlaneView::onUpdate3dScales()
     s_bResetglDrag           = true;
     s_bResetglDownwash       = true;
     s_bResetglGridVelocities = true;
+    s_bResetglStripOverlay   = true;
 
     m_ColourLegend.makeLegend();
 
@@ -2891,6 +2895,7 @@ void gl3dXPlaneView::makeStripOverlay(PlaneXfl const *pPlane, PlaneOpp const *pP
     auto fill = [](QOpenGLBuffer &vbo, QVector<float> const &v)
     {
         vbo.destroy();
+        if(v.isEmpty()) return; // no buffer: nothing is drawn
         vbo.create();
         vbo.bind();
         vbo.allocate(v.data(), int(v.size()*sizeof(GLfloat)));
@@ -2910,6 +2915,8 @@ void gl3dXPlaneView::makeStripOverlay(PlaneXfl const *pPlane, PlaneOpp const *pP
         m_ColourLegend.setTitle(nStrips>0 ? stripoverlay::legendTitle(var) : var.name + tr(": no data"));
         m_ColourLegend.setRange(lmin, lmax);
         m_ColourLegend.makeLegend();
+        if(var.isCategorical() && nStrips>0)
+            stripoverlay::paintCategoricalLegend(var, m_ColourLegend.m_pix, devicePixelRatioF());
     }
     else
         m_vboStripOverlay.destroy();

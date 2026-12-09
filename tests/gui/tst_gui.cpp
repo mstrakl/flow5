@@ -48,13 +48,17 @@
 #include <QTest>
 #include <QTimer>
 
+#include <cmath>
+
 #include <api/api.h>
+#include <api/constants.h>
 #include <api/foil.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
 #include <api/planeopp.h>
 #include <api/planepolar.h>
 #include <api/planexfl.h>
+#include <api/spandistribs.h>
 #include <api/planetask.h>
 #include <api/llttask.h>
 #include <api/viscext.h>
@@ -563,9 +567,79 @@ void TestGui::stripOverlayWithoutData()
 }
 
 
+namespace
+{
+    /** a channel difference above which two pixels count as different: well above anti-aliasing and
+     *  driver noise, well below the difference between the grey wing and an overlay colour */
+    constexpr int PIXELDIFFTOLERANCE = 40;
+
+    /** the minimum number of pixels that an overlay must change in the 1200x800 px view (the wing covers
+     *  some 10^4 px at the default zoom), and that the bubble lines must change (a few lines of 3 px) */
+    constexpr int MINOVERLAYPIXELS = 5000;
+    constexpr int MINBUBBLEPIXELS  = 100;
+
+    /** width of the right-hand band of the view with the colour legend, px; excluded from the comparisons */
+    constexpr int LEGENDWIDTH = 300;
+
+    /** the number of pixels outside of the legend which differ between a and b by more than PIXELDIFFTOLERANCE */
+    int differentPixels(QImage const &a, QImage const &b)
+    {
+        if(a.size()!=b.size()) return -1;
+        QImage const ac = a.convertToFormat(QImage::Format_RGB32);
+        QImage const bc = b.convertToFormat(QImage::Format_RGB32);
+        int n = 0;
+        for(int y=0; y<ac.height(); y++)
+        {
+            for(int x=0; x<ac.width()-LEGENDWIDTH; x++)
+            {
+                QRgb const pa = ac.pixel(x,y), pb = bc.pixel(x,y);
+                if(std::abs(qRed(pa)-qRed(pb))>PIXELDIFFTOLERANCE || std::abs(qGreen(pa)-qGreen(pb))>PIXELDIFFTOLERANCE ||
+                   std::abs(qBlue(pa)-qBlue(pb))>PIXELDIFFTOLERANCE)
+                    n++;
+            }
+        }
+        return n;
+    }
+
+    /** SYNTHETIC values of the per-strip arrays that the BL capture run does not fill (sweep, LESP, eta_t, flags),
+     *  smooth functions of the strip index, to check that their overlays draw; not physical results */
+    void fillSyntheticStripExt(PlaneOpp *pPOpp)
+    {
+        // flag combinations over the span: none, and each category of the flags overlay at least once
+        std::vector<int> const flags = {0, StripExt::BLCaptured, StripExt::SweepCorrected|StripExt::BLCaptured,
+                                        StripExt::Clamped, StripExt::StallMargin, StripExt::StallCell|StripExt::StallMargin,
+                                        StripExt::LEStall|StripExt::StallCell};
+        for(int iw=0; iw<pPOpp->nWOpps(); iw++)
+        {
+            SpanDistribs &sd = pPOpp->WOpp(iw).m_SpanDistrib;
+            int const n = sd.nStations();
+            if(n<=0) continue;
+            if(sd.m_Ext.size()!=n) sd.m_Ext.resize(n);
+            for(int m=0; m<n; m++)
+            {
+                double const t = n>1 ? double(m)/double(n-1) : 0.5;
+                sd.m_Ext.m_Sweep_deg[m] = -10.0 + 40.0*t;                // deg
+                sd.m_Ext.m_LESP[m]      = 0.05 + 0.3*t;                  // -
+                sd.m_Ext.m_EtaT[m]      = 0.8 + 0.2*std::sin(PI*t);      // -
+                sd.m_Ext.m_Flags[m]     = flags.at(m*int(flags.size())/n);
+            }
+        }
+    }
+
+    /** the combo box index of the strip overlay entry with this name; 0 if none */
+    int overlayIndex(QString const &name)
+    {
+        for(int i=0; i<int(stripoverlay::variables().size()); i++)
+            if(stripoverlay::variables().at(i).name==name) return i+1;
+        return 0;
+    }
+}
+
+
 void TestGui::stripOverlayScreenshots()
 {
-    // a viscous T1 polar with XFoil on the fly and the BL capture, rendered offscreen to build/<config>/tests/screens/
+    // a viscous T1 polar with XFoil on the fly and the BL capture, rendered to ./screens/; needs an OpenGL
+    // platform (xcb on Xvfb: scripts/gui_screens.sh), skipped on the offscreen platform
     ViscExtOptions const saved = PlaneTask::s_ViscExt;
     PlanePolar *pPolar = fixture::makePolar(m_pPlane, xfl::T1POLAR, "T1 OTF BL");
     pPolar->setVelocity(10.0);   // m/s
@@ -596,31 +670,57 @@ void TestGui::stripOverlayScreenshots()
     m_pXPlane->on3dView();
 
     POpp3dCtrls *pCtrls = m_pXPlane->m_pPOpp3dCtrls;
-    pCtrls->m_bBubbleLines = true;
-    int iSep = 0, iXtr = 0;
-    for(int i=0; i<int(stripoverlay::variables().size()); i++)
-    {
-        if(stripoverlay::variables().at(i).name=="Laminar sep. top") iSep = i+1;
-        if(stripoverlay::variables().at(i).name=="x_tr top")         iXtr = i+1;
-    }
-    QVERIFY(iSep>0 && iXtr>0);
-
     QDir().mkpath("screens");
     gl3dXPlaneView *pView = m_pXPlane->m_pgl3dXPlaneView;
     pView->resize(1200, 800);
-    for(int iOverlay : {iXtr, iSep})
+
+    auto grab = [&](int iOverlay, bool bBubbles, QString const &name) -> QImage
     {
-        pCtrls->setStripOverlay(iOverlay);
+        pCtrls->m_bBubbleLines = bBubbles;
+        pCtrls->setStripOverlay(iOverlay);   // also resets the overlay buffers
         m_pXPlane->updateView();
         QImage img = pView->grabFramebuffer();
-        if(img.isNull() || img.width()==0)
-        {
-            QSKIP("QOpenGLWidget::grabFramebuffer returned a null image: no OpenGL context on this platform (offscreen)");
-        }
-        QString const file = QString("screens/strip_overlay_%1.png").arg(iOverlay);
-        QVERIFY(img.save(file));
+        if(img.isNull() || img.width()==0) return img;
+        QString const file = QString("screens/%1.png").arg(name);
+        if(!img.save(file)) return QImage();
         qDebug("screenshot %s (%dx%d)", qPrintable(QFileInfo(file).absoluteFilePath()), img.width(), img.height());
+        return img;
+    };
+
+    QImage const plain = grab(0, false, "strip_overlay_none");
+    if(plain.isNull() || plain.width()==0)
+        QSKIP("QOpenGLWidget::grabFramebuffer returned a null image: no OpenGL context on this platform (offscreen)");
+
+    // the bubble lines alone
+    QImage const bubbles = grab(0, true, "bubble_lines");
+    int const nBubble = differentPixels(plain, bubbles);
+    QVERIFY2(nBubble>=MINBUBBLEPIXELS, qPrintable(QString("the bubble lines change %1 px, expected >= %2").arg(nBubble).arg(MINBUBBLEPIXELS)));
+
+    // overlays of the BL capture's results, with the bubble lines
+    struct Shot {QString variable, file;};
+    for(Shot const &shot : {Shot{"x_tr top", "strip_overlay_xtr_top"}, Shot{"Laminar sep. top", "strip_overlay_sep_top"}})
+    {
+        int const iOverlay = overlayIndex(shot.variable);
+        QVERIFY2(iOverlay>0, qPrintable("no overlay entry " + shot.variable));
+        QImage const img = grab(iOverlay, true, shot.file);
+        int const n = differentPixels(plain, img);
+        QVERIFY2(n>=MINOVERLAYPIXELS, qPrintable(QString("overlay %1 changes %2 px of the wing, expected >= %3")
+                                                 .arg(shot.variable).arg(n).arg(MINOVERLAYPIXELS)));
     }
+
+    // overlays of the arrays which this run does not fill: SYNTHETIC values
+    fillSyntheticStripExt(pPOpp);
+    for(Shot const &shot : {Shot{"Local sweep", "synthetic_sweep_deg"}, Shot{"LESP", "synthetic_lesp"},
+                            Shot{"eta_t", "synthetic_eta_t"},       Shot{"Flags", "synthetic_flags"}})
+    {
+        int const iOverlay = overlayIndex(shot.variable);
+        QVERIFY2(iOverlay>0, qPrintable("no overlay entry " + shot.variable));
+        QImage const img = grab(iOverlay, false, shot.file);
+        int const n = differentPixels(plain, img);
+        QVERIFY2(n>=MINOVERLAYPIXELS, qPrintable(QString("overlay %1 changes %2 px of the wing, expected >= %3")
+                                                 .arg(shot.variable).arg(n).arg(MINOVERLAYPIXELS)));
+    }
+
     pCtrls->setStripOverlay(0);
     pCtrls->m_bBubbleLines = false;
 }

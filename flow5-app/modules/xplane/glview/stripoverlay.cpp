@@ -29,9 +29,12 @@
 #include <limits>
 
 #include <QCoreApplication>
+#include <QPainter>
+#include <QPixmap>
 
 #include "stripoverlay.h"
 
+#include <core/displayoptions.h>
 #include <interfaces/opengl/controls/colourlegend.h>
 
 #include <api/constants.h>
@@ -55,10 +58,47 @@ namespace
      *  so that they are not hidden by the surface in the depth test; small enough not to be visible as a gap */
     constexpr double SURFACE_OFFSET_REL = 0.002;
 
-    /** the largest StripExt flag bitmask: all bits set, BLCaptured being the last bit */
-    constexpr double FLAGS_MAX = 2.0*double(int(StripExt::BLCaptured)) - 1.0;
-
     QString tr(char const *text) {return QCoreApplication::translate("StripOverlay", text);}
+
+    /** the strip flags of the flags overlay, lowest priority first: a strip is coloured by its highest-priority
+     *  flag, stall indicators above the informative flags. Category 0 of the overlay is "no flag". */
+    struct FlagCategory
+    {
+        StripExt::StripFlag flag;
+        char const *name;
+        QColor colour;
+    };
+    std::vector<FlagCategory> const &flagCategories()
+    {
+        static std::vector<FlagCategory> const list =
+        {
+            {StripExt::BLCaptured,     "BL captured",        QColor(110, 170, 200)},
+            {StripExt::SweepCorrected, "sweep corrected",    QColor( 40,  90, 230)},
+            {StripExt::Clamped,        "polar clamped",      QColor(150,  70, 200)},
+            {StripExt::StallMargin,    "Cl margin < limit",  QColor(240, 180,   0)},
+            {StripExt::StallCell,      "stall cell",         QColor(240, 100,  20)},
+            {StripExt::LEStall,        "LE stall (LESP)",    QColor(200,   0,   0)},
+        };
+        return list;
+    }
+
+    /** the overlay categories of the flags: "no flag", then flagCategories() */
+    std::vector<StripOverlayCategory> flagOverlayCategories()
+    {
+        std::vector<StripOverlayCategory> cats = {{tr("no flag"), QColor(170, 170, 170)}};
+        for(FlagCategory const &fc : flagCategories()) cats.push_back({tr(fc.name), fc.colour});
+        return cats;
+    }
+
+    /** the category of strip m: 1 + index in flagCategories() of its highest-priority flag, 0 if none */
+    double flagCategory(SpanDistribs const &sd, int m)
+    {
+        if(m<0 || m>=int(sd.m_Ext.m_Flags.size())) return NOVALUE;
+        std::vector<FlagCategory> const &fcs = flagCategories();
+        for(int i=int(fcs.size())-1; i>=0; i--)
+            if(sd.m_Ext.hasFlag(m, fcs.at(i).flag)) return double(i+1);
+        return 0.0;
+    }
 
     template<typename T>
     double extValue(std::vector<T> const &array, int m)
@@ -123,33 +163,36 @@ std::vector<StripOverlayVariable> const &stripoverlay::variables()
     // one entry per quantity; other viscous extension items add theirs here (e.g. a Cl margin to stall)
     static std::vector<StripOverlayVariable> const list =
     {
-        {tr("Local sweep"),      tr("deg"),   tr("Local quarter-chord sweep angle (sweep correction)"), false, 0.0,
+        {tr("Local sweep"),      tr("deg"),   tr("Local quarter-chord sweep angle (sweep correction)"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_Sweep_deg, m);}},
-        {tr("Re normal to c/4"), QString(),   tr("Reynolds number normal to the quarter-chord line (sweep correction)"), false, 0.0,
+        {tr("Re normal to c/4"), QString(),   tr("Reynolds number normal to the quarter-chord line (sweep correction)"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_ReNormal, m);}},
-        {tr("2D dCl/dalpha"),    tr("1/deg"), tr("Local slope of the 2D polar"), false, 0.0,
+        {tr("2D dCl/dalpha"),    tr("1/deg"), tr("Local slope of the 2D polar"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_dClda2D, m);}},
-        {tr("LESP"),             QString(),   tr("Leading edge suction parameter (stall diagnostics)"), false, 0.0,
+        {tr("LESP"),             QString(),   tr("Leading edge suction parameter (stall diagnostics)"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_LESP, m);}},
-        {tr("eta_t"),            QString(),   tr("Tail dynamic pressure ratio q_local/q_inf (wing wake at the tail)"), false, 0.0,
+        {tr("eta_t"),            QString(),   tr("Tail dynamic pressure ratio q_local/q_inf (wing wake at the tail)"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_EtaT, m);}},
-        {tr("Flags"),            QString(),   tr("Bitmask of the strip flags: 1 clamped polar lookup, 2 stall cell, "
-                                                 "4 leading edge stall, 8 sweep corrected, 16 BL captured"), true, FLAGS_MAX,
-            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_Flags, m);}},
+        {tr("Cl margin"),        QString(),   tr("Clmax_2D(Re) - Cl of the strip (stall diagnostics); 0 where not computed"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_ClMargin, m);}},
+        {tr("Flags"),            QString(),   tr("Highest-priority flag of the strip, by increasing priority: BL captured, "
+                                                 "sweep corrected, polar lookup clamped, Cl margin below the limit, "
+                                                 "stall cell, leading edge stall"), flagOverlayCategories(),
+            [](SpanDistribs const &sd, int m) {return flagCategory(sd, m);}},
         // item 4, BL capture: positions as fractions of the chord
-        {tr("x_tr top"),         tr("x/c"),   tr("Top side transition position (BL capture)"), false, 0.0,
+        {tr("x_tr top"),         tr("x/c"),   tr("Top side transition position (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.xTrTop;});}},
-        {tr("x_tr bottom"),      tr("x/c"),   tr("Bottom side transition position (BL capture)"), false, 0.0,
+        {tr("x_tr bottom"),      tr("x/c"),   tr("Bottom side transition position (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.xTrBot;});}},
-        {tr("Laminar sep. top"), tr("x/c"),   tr("Top side laminar separation position; strips without separation are not coloured (BL capture)"), false, 0.0,
+        {tr("Laminar sep. top"), tr("x/c"),   tr("Top side laminar separation position; strips without separation are not coloured (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.xSepTop;});}},
-        {tr("Bubble length top"),    tr("x/c"), tr("Top side laminar separation bubble length; strips without a closed bubble are not coloured (BL capture)"), false, 0.0,
+        {tr("Bubble length top"),    tr("x/c"), tr("Top side laminar separation bubble length; strips without a closed bubble are not coloured (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.bubbleLengthTop();});}},
-        {tr("Bubble length bottom"), tr("x/c"), tr("Bottom side laminar separation bubble length (BL capture)"), false, 0.0,
+        {tr("Bubble length bottom"), tr("x/c"), tr("Bottom side laminar separation bubble length (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.bubbleLengthBot();});}},
-        {tr("theta_TE/c"),       QString(),   tr("Momentum thickness at the trailing edge, top + bottom, divided by the chord (BL capture)"), false, 0.0,
+        {tr("theta_TE/c"),       QString(),   tr("Momentum thickness at the trailing edge, top + bottom, divided by the chord (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.thetaTE;});}},
-        {tr("H_TE"),             QString(),   tr("Shape factor at the trailing edge (BL capture)"), false, 0.0,
+        {tr("H_TE"),             QString(),   tr("Shape factor at the trailing edge (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.hTE;});}},
     };
     return list;
@@ -182,10 +225,10 @@ int stripoverlay::makeColourMap(PlaneXfl const *pPlane, PlaneOpp const *pPOpp, S
     });
     if(bFirst) return 0; // no strip has a value
 
-    if(var.bCategorical)
+    if(var.isCategorical())
     {
         lmin = 0.0;
-        lmax = var.categoricalMax;
+        lmax = double(var.categories.size()-1);
     }
     double const range = lmax-lmin;
 
@@ -195,9 +238,19 @@ int stripoverlay::makeColourMap(PlaneXfl const *pPlane, PlaneOpp const *pPOpp, S
     {
         double const v = var.value(sd, m);
         if(!std::isfinite(v)) return;
-        // a single value: the middle of the colour scale
-        float const tau = range>0.0 ? float((v-lmin)/range) : 0.5f;
-        QColor const clr = ColourLegend::colour(tau);
+        QColor clr;
+        if(var.isCategorical())
+        {
+            int const ic = int(std::lround(v));
+            if(ic<0 || ic>=int(var.categories.size())) return; // not a category: not coloured
+            clr = var.categories.at(ic).colour;
+        }
+        else
+        {
+            // a single value: the middle of the colour scale
+            float const tau = range>0.0 ? float((v-lmin)/range) : 0.5f;
+            clr = ColourLegend::colour(tau);
+        }
 
         double y1=0, y2=0;
         surf.getYDist(k, y1, y2);
@@ -252,4 +305,34 @@ int stripoverlay::makeBubbleLines(PlaneXfl const *pPlane, PlaneOpp const *pPOpp,
         }
     });
     return nSegments;
+}
+
+
+void stripoverlay::paintCategoricalLegend(StripOverlayVariable const &var, QPixmap &pix, double dpr)
+{
+    pix.fill(Qt::transparent);
+    QPainter painter(&pix);
+
+    QFont fnt = DisplayOptions::tableFont();
+    fnt.setPointSizeF(DisplayOptions::tableFont().pointSizeF() * dpr);
+    painter.setFont(fnt);
+    painter.setPen(QPen(DisplayOptions::textColor()));
+    QFontMetrics const fm(fnt);
+
+    int const h      = fm.height();
+    int const box    = h;               // size of a colour box, px
+    int const margin = h/2;             // space between the box and its label, px
+    int const right  = pix.width()-1;
+
+    int y = 2*h;
+    painter.drawText(right-fm.horizontalAdvance(var.name+" "), y, var.name);
+    y += h;
+    for(StripOverlayCategory const &cat : var.categories)
+    {
+        y += int(1.5*h);
+        QRect const rect(right-box, y-box+fm.descent(), box, box);
+        painter.fillRect(rect, cat.colour);
+        painter.drawRect(rect);
+        painter.drawText(rect.left()-margin-fm.horizontalAdvance(cat.name), y, cat.name);
+    }
 }
