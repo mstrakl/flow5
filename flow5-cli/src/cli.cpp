@@ -53,12 +53,13 @@ namespace
              "write the definition of a plane polar (the analysis, not its results) to a polar XML file (SI units)"},
             {"polar put", "polar put <project.fl5> <file.xml> --save <out.fl5> [--plane <name>] [--name <polar name>] [--replace] [--force]",
              "add a plane polar definition to a copy of the project (plane: --plane, else the one named in the XML); --replace replaces a polar of the same name and deletes its operating points"},
-            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--ext k=v,..] [--log <file>] [--threads N] [--force]",
+            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--log <file>] [--threads N] [--force]",
              "run a plane polar (T1 to T7, panel/VLM methods) at the given values on a copy of the project, as the GUI does; "
              "values: T1 and T2 and T3 alpha (deg), T4 speed (m/s), T5 beta (deg), T6 and T7 control parameter (dimensionless: T6 interpolates the polar's ranges from min (0) to max (1), T7 scales the flap settings); "
              "the JSON key 'variable' names it; --range includes the end value, --values are merged and sorted, a value already in the polar replaces that operating point; "
              "results in SI, angles in deg, wind-axes CL/CD, Cl/Cm/Cn about the polar CoG; T8 and LLT are refused; --threads sets the panel solver threads (default: the library's, 1); "
              "--strip-csv writes one row per (point, wing, strip) with the span distribution and the viscous extension columns; "
+             "--bl-csv writes the boundary layers captured with --ext bl=1 (XFoil on-the-fly polars only), one row per (point, wing, strip, side, station); "
              "--ext sets the opt-in viscous extensions (keys sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl; all off by default = upstream results; see meta/doc/viscous_extensions.md); "
              "exit 1 if not every value gave a stored point (the points that did are saved)"},
             {"modes", "modes <project.fl5> --plane <plane name> --polar <polar name> [--ctrl <value> | --all] [--csv <file.csv>] [--force]",

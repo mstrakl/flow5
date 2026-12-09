@@ -16,6 +16,7 @@ HEADERS += \
     $$PWD/controls/xplanewt.h \
     $$PWD/glview/gl3dxplaneview.h \
     $$PWD/glview/glxplanebuffers.h \
+    $$PWD/glview/stripoverlay.h \
     $$PWD/graphs/cpgraphctrls.h \
     $$PWD/graphs/cpviewwt.h \
     $$PWD/graphs/poppgraphctrls.h \
@@ -41,6 +42,7 @@ SOURCES += \
     $$PWD/controls/xplanewt.cpp \
     $$PWD/glview/gl3dxplaneview.cpp \
     $$PWD/glview/glxplanebuffers.cpp \
+    $$PWD/glview/stripoverlay.cpp \
     $$PWD/graphs/cpgraphctrls.cpp \
     $$PWD/graphs/cpviewwt.cpp \
     $$PWD/graphs/poppgraphctrls.cpp \

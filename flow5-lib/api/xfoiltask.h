@@ -27,6 +27,7 @@
 
 
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <queue>
 
@@ -92,6 +93,14 @@ class FL5LIB_EXPORT XFoilTask
 
         XFoil const &XFoilInstance() const {return m_XFoilInstance;}
 
+        /**
+         * Sets a function called by processClList() and processCl() after each converged point, with the index of the
+         * point in the polar's Cl list and the converged XFoil instance, before the instance is reused for the next point.
+         * Used to read the boundary layer of each point (viscous extensions, BL capture). Empty by default.
+         * The function runs in the thread of the task.
+         */
+        void setConvergedCallback(std::function<void(int, XFoil const&)> const &callback) {m_ConvergedCallback = callback;}
+
         void clearLog();
         std::string const &log() const {return m_Log;}
 
@@ -130,6 +139,8 @@ class FL5LIB_EXPORT XFoilTask
 
 
         XFoil m_XFoilInstance;     /**< An instance of the XFoil class specific to this task */
+
+        std::function<void(int, XFoil const&)> m_ConvergedCallback;   /**< see setConvergedCallback() */
 
         std::vector<OpPoint*> m_OpPoints;
 

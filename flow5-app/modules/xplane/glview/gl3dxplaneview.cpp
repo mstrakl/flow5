@@ -38,6 +38,7 @@
 #include <QMenu>
 
 #include "gl3dxplaneview.h"
+#include "stripoverlay.h"
 
 
 
@@ -94,6 +95,7 @@ bool gl3dXPlaneView::s_bResetglPanelCp(true);
 bool gl3dXPlaneView::s_bResetglPanelForce(true);
 bool gl3dXPlaneView::s_bResetglStream(true);
 bool gl3dXPlaneView::s_bResetglVortons(true);
+bool gl3dXPlaneView::s_bResetglStripOverlay(true);
 
 
 
@@ -184,6 +186,7 @@ void gl3dXPlaneView::resetglPOpp()
     s_bResetglPanelForce = true;
     s_bResetglStream     = true;
     s_bResetglVortons    = true;
+    s_bResetglStripOverlay = true;
 
     m_bResetBoids = true;
     m_bResetFlowPanels = true;
@@ -641,6 +644,15 @@ void gl3dXPlaneView::glRenderPOppBasedBuffers()
 
         if(m_pPOpp3dControls->m_bXTop || m_pPOpp3dControls->m_bXBot)
             paintSegments(m_pglXPlaneBuffers->m_vboTrans,     W3dPrefs::s_TransStyle);
+
+        // viscous extensions: strip overlay and laminar separation bubble lines
+        if(m_pPOpp3dControls->stripOverlay()>0 && m_vboStripOverlay.isCreated() && m_vboStripOverlay.size()>0)
+            paintColourMap(m_vboStripOverlay, m_matModel);
+        if(m_pPOpp3dControls->m_bBubbleLines)
+        {
+            if(m_vboBLSep.isCreated()  && m_vboBLSep.size()>0)  paintSegments(m_vboBLSep,  POpp3dCtrls::bubbleSeparationColour(),   3.0f);
+            if(m_vboBLReat.isCreated() && m_vboBLReat.size()>0) paintSegments(m_vboBLReat, POpp3dCtrls::bubbleReattachmentColour(), 3.0f);
+        }
         if(m_pPOpp3dControls->m_bDownwash)
         {
             paintSegments(m_pglXPlaneBuffers->m_vboDownwash,        W3dPrefs::s_VelocityStyle);
@@ -2592,6 +2604,12 @@ void gl3dXPlaneView::makeOppBuffers()
             s_bResetglLift = false;
         }
 
+        if(s_bResetglStripOverlay || s_bResetglOpp)
+        {
+            makeStripOverlay(pPlaneXfl, pPOpp);
+            s_bResetglStripOverlay = false;
+        }
+
         if(s_bResetglDrag || s_bResetglOpp)
         {
             if(pWPolar->isLLTMethod())
@@ -2865,6 +2883,49 @@ void gl3dXPlaneView::makeLLTTransitions(PlaneXfl const *pPlane, PlaneOpp const *
     vbo.bind();
     vbo.allocate(pTransVertexArray.data(), buffersize * int(sizeof(GLfloat)));
     vbo.release();
+}
+
+
+void gl3dXPlaneView::makeStripOverlay(PlaneXfl const *pPlane, PlaneOpp const *pPOpp)
+{
+    auto fill = [](QOpenGLBuffer &vbo, QVector<float> const &v)
+    {
+        vbo.destroy();
+        vbo.create();
+        vbo.bind();
+        vbo.allocate(v.data(), int(v.size()*sizeof(GLfloat)));
+        vbo.release();
+    };
+
+    QVector<float> vertices;
+    int const iOverlay = m_pPOpp3dControls->stripOverlay();
+    std::vector<StripOverlayVariable> const &vars = stripoverlay::variables();
+    if(iOverlay>0 && iOverlay<=int(vars.size()))
+    {
+        StripOverlayVariable const &var = vars.at(iOverlay-1);
+        double lmin=0, lmax=0;
+        int nStrips = stripoverlay::makeColourMap(pPlane, pPOpp, var, vertices, lmin, lmax);
+        fill(m_vboStripOverlay, vertices);
+        // the legend says so when the operating point has no such data, e.g. extension off or project reloaded
+        m_ColourLegend.setTitle(nStrips>0 ? stripoverlay::legendTitle(var) : var.name + tr(": no data"));
+        m_ColourLegend.setRange(lmin, lmax);
+        m_ColourLegend.makeLegend();
+    }
+    else
+        m_vboStripOverlay.destroy();
+
+    if(m_pPOpp3dControls->m_bBubbleLines)
+    {
+        stripoverlay::makeBubbleLines(pPlane, pPOpp, true, vertices);
+        fill(m_vboBLSep, vertices);
+        stripoverlay::makeBubbleLines(pPlane, pPOpp, false, vertices);
+        fill(m_vboBLReat, vertices);
+    }
+    else
+    {
+        m_vboBLSep.destroy();
+        m_vboBLReat.destroy();
+    }
 }
 
 

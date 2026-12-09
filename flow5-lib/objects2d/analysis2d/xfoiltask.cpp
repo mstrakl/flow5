@@ -209,6 +209,7 @@ bool XFoilTask::processCl(int k)
         m_pPolar->m_Cd[k]      = m_XFoilInstance.cd;
         m_pPolar->m_XTrTop[k]  = m_XFoilInstance.xoctr[1];
         m_pPolar->m_XTrBot[k]  = m_XFoilInstance.xoctr[2];
+        if(m_ConvergedCallback) m_ConvergedCallback(k, m_XFoilInstance);
     }
     else
     {
@@ -381,6 +382,7 @@ bool XFoilTask::processClList()
             m_pPolar->m_Cd[icl]     = m_XFoilInstance.cd;
             m_pPolar->m_XTrTop[icl] = m_XFoilInstance.xoctr[1];
             m_pPolar->m_XTrBot[icl] = m_XFoilInstance.xoctr[2];
+            if(m_ConvergedCallback) m_ConvergedCallback(int(icl), m_XFoilInstance);
         }
         else
         {

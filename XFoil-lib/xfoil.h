@@ -74,6 +74,9 @@ class XFOILLIBSHARED_EXPORT XFoil
         XFoil();
         virtual ~XFoil();
 
+        /** the leading and trailing edge points of the current geometry, as set by the last geometry setup (Axis fork, BL capture) */
+        void leadingTrailingEdges(double &xLE, double &yLE, double &xTE, double &yTE) const {xLE=xle; yLE=yle; xTE=xte; yTE=yte;}
+
     public:
         void interpolate(double xf1[], double yf1[], int n1,
                          double xf2[], double yf2[], int n2, double mixt);

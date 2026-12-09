@@ -87,6 +87,7 @@ class gl3dXPlaneView : public gl3dXflView
         void resetglMesh()        {s_bResetglMesh=s_bResetglWake=true;}
         void resetglColorMap()    {s_bResetglPanelGamma=s_bResetglPanelCp=s_bResetglPanelForce=true;}
         void resetglVortons()     {s_bResetglVortons=true;}
+        void resetglStripOverlay() {s_bResetglStripOverlay=true;}
 
         void showColourLegend(bool bShow) {m_ColourLegend.setVisible(bShow);}
 
@@ -115,6 +116,7 @@ class gl3dXPlaneView : public gl3dXflView
         void makeLLTLiftStrip(  PlaneXfl const*pPlane, PlaneOpp const*pPOpp);
         void makeLLTTransitions(PlaneXfl const*pPlane, PlaneOpp const*pPOpp, QOpenGLBuffer &vbo) const;
         void makeLLTDownwash(   PlaneXfl const*pPlane, PlaneOpp const *pPOpp, QVector<Vector3d> &points, QVector<Vector3d> &arrows) const;
+        void makeStripOverlay(  PlaneXfl const*pPlane, PlaneOpp const*pPOpp);
 
 
         void glRenderPanelBasedBuffers();
@@ -169,6 +171,8 @@ class gl3dXPlaneView : public gl3dXflView
         int m_nBlocks;
 
         QOpenGLBuffer m_vboHPlane;
+        QOpenGLBuffer m_vboStripOverlay;            /**< viscous extensions: colour map of a per-strip quantity */
+        QOpenGLBuffer m_vboBLSep, m_vboBLReat;      /**< viscous extensions: laminar separation and reattachment lines */
 
         glXPlaneBuffers *m_pglXPlaneBuffers;
         POpp3dCtrls *m_pPOpp3dControls;
@@ -217,6 +221,7 @@ class gl3dXPlaneView : public gl3dXflView
         static bool s_bResetglPanelForce;         /**< true if the OpenGL lists need to be re-generated */
         static bool s_bResetglStream;             /**< true if the streamlines OpenGL list needs to be re-generated */
         static bool s_bResetglVortons;            /**< true if the vortons need to be updated */
+        static bool s_bResetglStripOverlay;       /**< true if the strip overlay and the bubble lines need to be updated */
 };
 
 

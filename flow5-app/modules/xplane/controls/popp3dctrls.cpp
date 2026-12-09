@@ -43,6 +43,7 @@
 #include <interfaces/opengl/controls/gl3dgeomcontrols.h>
 #include <modules/xplane/controls/stab3dctrls.h>
 #include <modules/xplane/glview/gl3dxplaneview.h>
+#include <modules/xplane/glview/stripoverlay.h>
 #include <modules/xplane/xplane.h>
 
 #include <api/objects3d.h>
@@ -81,6 +82,8 @@ POpp3dCtrls::POpp3dCtrls(gl3dXflView*p3dView, QWidget *pParent) : QTabWidget(pPa
     m_bHPlane         = false;
     m_bStabAxes       = m_bWindAxes = false;
     m_bAnimateWOpp    = false;
+    m_iStripOverlay   = 0;
+    m_bBubbleLines    = false;
 
     m_bAnimateWOppPlus   = true;
     m_pTimerWOpp= new QTimer(this);
@@ -208,6 +211,23 @@ void POpp3dCtrls::setupLayout()
                 pCheckDispLayout->addWidget(m_pchStab,            11, 2);
                 pCheckDispLayout->addWidget(m_pchHPlane,          12, 1);
                 pCheckDispLayout->addWidget(m_pchPickPanel,       12, 2);
+                // viscous extensions
+                m_pcbStripOverlay = new QComboBox;
+                m_pcbStripOverlay->addItem(tr("Strip overlay: none"));
+                for(StripOverlayVariable const &var : stripoverlay::variables())
+                {
+                    m_pcbStripOverlay->addItem(tr("Strip overlay: ") + stripoverlay::legendTitle(var));
+                    m_pcbStripOverlay->setItemData(m_pcbStripOverlay->count()-1, var.toolTip, Qt::ToolTipRole);
+                }
+                m_pcbStripOverlay->setToolTip(tr("<p>Colours the wing strips with a per-strip result of the viscous extensions "
+                                                 "(Analysis menu, Viscous extensions). Strips without a value are not coloured. "
+                                                 "These results are not saved with the project.</p>"));
+                m_pchBubbleLines = new QCheckBox(tr("Separation bubbles"));
+                m_pchBubbleLines->setToolTip(tr("<p>Laminar separation (red) and reattachment (blue) lines of the boundary layer "
+                                                "captured in XFoil on-the-fly analyses (viscous extension BL capture).</p>"));
+                pCheckDispLayout->addWidget(m_pcbStripOverlay,    13, 1, 1, 2);
+                pCheckDispLayout->addWidget(m_pchBubbleLines,     14, 1);
+
                 pCheckDispLayout->addWidget(m_pchPOppAnimate,     15, 1);
                 pCheckDispLayout->addWidget(m_pslAnimPOppSpeed,   15, 2);
 
@@ -270,6 +290,8 @@ void POpp3dCtrls::connectSignals()
     connect(m_pchFlow,          SIGNAL(clicked(bool)), SLOT(onFlow(bool)));
 
     connect(m_pchPOppAnimate,   SIGNAL(clicked()),        SLOT(onAnimatePOpp()));
+    connect(m_pcbStripOverlay,  SIGNAL(activated(int)),   SLOT(onStripOverlay(int)));
+    connect(m_pchBubbleLines,   SIGNAL(clicked()),        SLOT(onBubbleLines()));
     connect(m_pslAnimPOppSpeed, SIGNAL(sliderMoved(int)), SLOT(onAnimatePOppSpeed(int)));
 
     connect(m_pTimerWOpp,       SIGNAL(timeout()), SLOT(onAnimatePOppSingle()));
@@ -355,6 +377,10 @@ void POpp3dCtrls::setControls()
     m_pchVDrag->setChecked(m_bVCd);
     m_pslAnimPOppSpeed->setEnabled(pPOpp && m_pchPOppAnimate->isChecked());
     m_pchPickPanel->setChecked(m_pgl3dXPlaneView->isPicking());
+    m_pcbStripOverlay->setEnabled(pPOpp && !pPOpp->isLLTMethod());
+    m_pcbStripOverlay->setCurrentIndex(m_iStripOverlay);
+    m_pchBubbleLines->setEnabled(pPOpp && !pPOpp->isLLTMethod());
+    m_pchBubbleLines->setChecked(m_bBubbleLines);
 
     if(pPOpp && pPOpp->isLLTMethod())
     {
@@ -392,7 +418,40 @@ bool POpp3dCtrls::needsColorLegend() const
     PlaneOpp const *pPOpp = s_pXPlane->m_pCurPOpp;
 
     bool bVorticity = m_pCrossFlowCtrls->bVorticityMap() && pPOpp && pPOpp->hasVortons();
-    return m_b3dCp || m_bGamma  || m_bPanelForce  || bVorticity;
+    return m_b3dCp || m_bGamma  || m_bPanelForce  || bVorticity || m_iStripOverlay>0;
+}
+
+
+void POpp3dCtrls::setStripOverlay(int iOverlay)
+{
+    if(iOverlay<0 || iOverlay>int(stripoverlay::variables().size())) iOverlay = 0;
+    m_pcbStripOverlay->setCurrentIndex(iOverlay);
+    onStripOverlay(iOverlay);
+}
+
+
+void POpp3dCtrls::onStripOverlay(int iOverlay)
+{
+    m_iStripOverlay = iOverlay;
+    if(m_iStripOverlay>0)
+    {
+        // one colour legend: the overlay replaces the panel colour maps
+        m_b3dCp = m_bGamma = m_bPanelForce = false;
+        m_pchCp->setChecked(false);
+        m_pchGamma->setChecked(false);
+        m_pchPanelForce->setChecked(false);
+    }
+    m_pgl3dXPlaneView->resetglStripOverlay();
+    m_pgl3dXPlaneView->showColourLegend(needsColorLegend());
+    m_pgl3dXPlaneView->update();
+}
+
+
+void POpp3dCtrls::onBubbleLines()
+{
+    m_bBubbleLines = m_pchBubbleLines->isChecked();
+    m_pgl3dXPlaneView->resetglStripOverlay();
+    m_pgl3dXPlaneView->update();
 }
 
 
@@ -463,6 +522,8 @@ void POpp3dCtrls::on3dCp()
 
         m_bPanelForce = false;
         m_pchPanelForce->setChecked(false);
+        m_iStripOverlay = 0;
+        m_pcbStripOverlay->setCurrentIndex(0);
     }
 
     double qDyn=1.0;
@@ -503,6 +564,8 @@ void POpp3dCtrls::onGamma()
 
         m_b3dCp = false;
         m_pchCp->setChecked(false);
+        m_iStripOverlay = 0;
+        m_pcbStripOverlay->setCurrentIndex(0);
     }
 
     double qDyn=1.0;
@@ -538,6 +601,8 @@ void POpp3dCtrls::onPanelForce()
 
         m_bGamma = false;
         m_pchGamma->setChecked(false);
+        m_iStripOverlay = 0;
+        m_pcbStripOverlay->setCurrentIndex(0);
     }
     if(!m_bAnimateWOpp) m_pgl3dXPlaneView->update();
 

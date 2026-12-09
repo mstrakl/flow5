@@ -192,6 +192,14 @@ bool PlaneTask::initializeTask()
         }
     }
 
+    if(m_ViscExt.m_bCaptureBL && (!m_pPlPolar->isViscous() || m_pPlPolar->isViscInterpolated()))
+    {
+        // viscous extensions, item 4: the BL exists only in the XFoil on-the-fly calculations
+        traceStdLog("Viscous extensions: the boundary layer capture (bl=1) needs a viscous polar with XFoil on-the-fly "
+                    "calculations; this polar is " + std::string(m_pPlPolar->isViscous() ? "interpolated" : "inviscid") +
+                    ": no boundary layer is captured\n\n");
+    }
+
     traceStdLog(m_pPolar3d->name() + EOLstr);
 
     if     (m_pPolar3d->isFixedSpeedPolar())  strange = "Type 1 - Fixed speed polar";
@@ -3639,6 +3647,17 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     XFoilTask *pRightTask = new XFoilTask();
     pRightTask->initialize(foilB, &RightSidePolar, false);
 
+    // viscous extensions, item 4: the BL of each converged point, read before the XFoil instance is reused
+    // for the next strip; each task writes only its own array, in its own thread
+    std::vector<StripBL> leftBL, rightBL;
+    if(m_ViscExt.m_bCaptureBL)
+    {
+        leftBL.resize(surf.NYPanels());
+        rightBL.resize(surf.NYPanels());
+        pLeftTask->setConvergedCallback( [&leftBL] (int k, XFoil const &xf) {if(k>=0 && k<int(leftBL.size()))  leftBL[k]  = stripbl::fromXFoil(xf);});
+        pRightTask->setConvergedCallback([&rightBL](int k, XFoil const &xf) {if(k>=0 && k<int(rightBL.size())) rightBL[k] = stripbl::fromXFoil(xf);});
+    }
+
 //    computeSectionDragOTF(pLeftTask);
 //    computeSectionDragOTF(pRightTask);
 
@@ -3652,6 +3671,7 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
 
 
     bool bCv = true;
+    bool bBLMissing = false;
     std::string logg;
     int iStation=iStartStation;
     for(int k=0; k<surf.NYPanels(); k++)
@@ -3673,6 +3693,23 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
         spandist.m_XTrTop[iStation] = LeftSidePolar.m_XTrTop.at(k) * (1.0-tau) + RightSidePolar.m_XTrTop.at(k) * tau;
         spandist.m_XTrBot[iStation] = LeftSidePolar.m_XTrBot.at(k) * (1.0-tau) + RightSidePolar.m_XTrBot.at(k) * tau;
 
+        if(m_ViscExt.m_bCaptureBL && iStation<spandist.m_Ext.size())
+        {
+            StripBL bl = stripbl::blend(leftBL.at(k), rightBL.at(k), tau);
+            if(bl.bCaptured)
+            {
+                spandist.m_Ext.m_BL[iStation] = std::move(bl);
+                spandist.m_Ext.setFlag(iStation, StripExt::BLCaptured);
+            }
+            else if(spandist.m_bConverged.at(iStation))
+            {
+                // converged through the fallback polar interpolation of XFoilTask::processCl: no BL to read
+                logg += std::format("                     span pos. {:9.3f} ", spandist.m_StripPos.at(iStation)*Units::mtoUnit())
+                        + Units::lengthUnitLabel() + ": boundary layer not captured (XFoil point interpolated from a Cl sweep)" + EOLstr;
+                bBLMissing = true;
+            }
+        }
+
 
         if(!spandist.m_bConverged.at(iStation))
         {
@@ -3691,9 +3728,13 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     }
 
     std::string report = std::format("                 ...done surface {:d}", surf.index());
-    if(bCv)
+    if(bCv && !bBLMissing)
     {
         report += EOLstr;
+    }
+    else if(bCv)
+    {
+        report += " - boundary layer capture:" + EOLstr + logg;
     }
     else
     {
@@ -3834,6 +3875,16 @@ bool PlaneTask::computeViscousDragOTF(WingXfl *pWing, double alpha, double beta,
 
     std::vector<std::thread> threads;
 
+    if(m_ViscExt.m_bCaptureBL)
+    {
+        // viscous extensions, item 4: sized before the surface threads, which write each their own strips
+        if(SpanResFF.m_Ext.size()!=pWing->nStations()) SpanResFF.m_Ext.resize(pWing->nStations());
+        for(int k=0; k<pWing->nStations(); k++)
+        {
+            SpanResFF.m_Ext.m_BL[k] = StripBL();
+            SpanResFF.m_Ext.clearFlag(k, StripExt::BLCaptured);
+        }
+    }
 
     for (int jsurf=0; jsurf<pWing->nSurfaces(); jsurf++)
     {

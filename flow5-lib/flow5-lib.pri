@@ -143,6 +143,7 @@ HEADERS += \
     api/xflmesh.h \
     api/xflobject.h \
     api/xfoiltask.h \
+    api/stripbl.h \
 
 SOURCES += \
     panels/mesh/gmesh_globals.cpp \
@@ -191,6 +192,7 @@ SOURCES += \
     objects2d/analysis2d/polarnamemaker.cpp \
     objects2d/analysis2d/stream2d.cpp \
     objects2d/analysis2d/xfoiltask.cpp \
+    objects2d/analysis2d/stripbl.cpp \
     objects2d/foilobjects/bldata.cpp \
     objects2d/foilobjects/blxfoil.cpp \
     objects2d/foilobjects/foil.cpp \

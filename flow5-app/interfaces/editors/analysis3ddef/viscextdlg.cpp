@@ -93,7 +93,10 @@ void ViscExtDlg::setupLayout()
             QVBoxLayout *pLayout = new QVBoxLayout;
             m_pchCaptureBL = new QCheckBox(tr("Capture the boundary layer of the on-the-fly XFoil calculations"));
             m_pchCaptureBL->setToolTip(tr("<p>Keeps the boundary layer data of each strip for display; "
-                                          "does not change the results.</p>") + offNote);
+                                          "does not change the results.</p>"
+                                          "<p>Needs a viscous polar with XFoil on-the-fly calculations; ignored, with a message "
+                                          "in the analysis log, for interpolated polars.<br>"
+                                          "Display: plane operating point 3D view, <i>Strip overlay</i> and <i>Separation bubbles</i>.</p>") + offNote);
             pLayout->addWidget(m_pchCaptureBL);
             pBLBox->setLayout(pLayout);
         }

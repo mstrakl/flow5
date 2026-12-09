@@ -52,6 +52,7 @@
 #include <api/constants.h>
 #include <api/polar.h>
 #include <api/stalldiag.h>
+#include <api/stripbl.h>
 #include <api/viscext.h>
 #include <api/sweepcorrection.h>
 #include <api/surface.h>
@@ -516,6 +517,9 @@ class TestFlow5Lib : public QObject
         void tailWakeModel();
         void tailWakeOffAndOutputOnlyLeaveResultsUnchanged();
         void tailWakeApplyChangesTheTailMoment();
+        void stripBLFindBubble();
+        void stripBLBlend();
+        void blCaptureOnTheFly();
 };
 
 
@@ -1579,6 +1583,159 @@ void TestFlow5Lib::sweepAngleOfLLTStations()
     std::vector<double> off0(N+1, 0.0);
     std::vector<double> c0(N+1, 0.0);
     QCOMPARE(sweepcorrection::lltSweep_deg(y, c0, off0, 2), 0.0);
+void TestFlow5Lib::stripBLFindBubble()
+{
+    // synthetic Cf: laminar, separated from x=0.45 to 0.625 (linear crossings), transition at 0.55
+    std::vector<double> const x  = {0.0, 0.1, 0.2, 0.4, 0.5, 0.6, 0.7, 0.9, 1.0};
+    std::vector<double> const cf = {0.01, 0.004, 0.002, 0.001, -0.001, -0.001, 0.003, 0.002, 0.001};
+    double xSep=0, xReat=0;
+    stripbl::findBubble(x, cf, 0.55, xSep, xReat);
+    QVERIFY(std::abs(xSep-0.45)<1.0e-12);
+    QVERIFY(std::abs(xReat-0.625)<1.0e-12);
+
+    // transition upstream of the reversed flow: a turbulent separation, not a laminar bubble
+    stripbl::findBubble(x, cf, 0.3, xSep, xReat);
+    QCOMPARE(xSep, -1.0);
+    QCOMPARE(xReat, -1.0);
+
+    // separated to the trailing edge: no reattachment
+    std::vector<double> const cfOpen = {0.01, 0.004, 0.002, 0.001, -0.001, -0.001, -0.002, -0.001, -0.001};
+    stripbl::findBubble(x, cfOpen, 1.0, xSep, xReat);
+    QVERIFY(std::abs(xSep-0.45)<1.0e-12);
+    QCOMPARE(xReat, -1.0);
+
+    // attached
+    std::vector<double> const cfAtt(x.size(), 0.002);
+    stripbl::findBubble(x, cfAtt, 0.5, xSep, xReat);
+    QCOMPARE(xSep, -1.0);
+    QCOMPARE(xReat, -1.0);
+
+    // empty arrays
+    stripbl::findBubble({}, {}, 0.5, xSep, xReat);
+    QCOMPARE(xSep, -1.0);
+}
+
+
+void TestFlow5Lib::stripBLBlend()
+{
+    StripBL a, b;
+    a.bCaptured = b.bCaptured = true;
+    a.xTop = {0.0, 0.5, 1.0};
+    b.xTop = {0.0, 0.3, 0.6, 1.0};
+    a.xTrTop = 0.6; b.xTrTop = 0.4;
+    a.xSepTop = 0.5; a.xReatTop = 0.7;
+    b.xSepTop = -1;  b.xReatTop = -1;
+    a.thetaTE = 0.004; b.thetaTE = 0.006;
+
+    StripBL bl = stripbl::blend(a, b, 0.25);
+    QVERIFY(bl.bCaptured);
+    QCOMPARE(bl.xTop.size(), a.xTop.size());   // nearer foil's arrays
+    QVERIFY(std::abs(bl.xTrTop-0.55)<1.0e-12);
+    QVERIFY(std::abs(bl.thetaTE-0.0045)<1.0e-12);
+    QCOMPARE(bl.xSepTop, 0.5);                 // exists for A only: from the nearer foil
+    QVERIFY(std::abs(bl.bubbleLengthTop()-0.2)<1.0e-12);
+
+    bl = stripbl::blend(a, b, 0.75);
+    QCOMPARE(bl.xTop.size(), b.xTop.size());
+    QCOMPARE(bl.xSepTop, -1.0);
+    QCOMPARE(bl.bubbleLengthTop(), -1.0);
+
+    b.bCaptured = false;
+    QVERIFY(!stripbl::blend(a, b, 0.1).bCaptured);
+}
+
+
+void TestFlow5Lib::blCaptureOnTheFly()
+{
+    // a T1 viscous polar with XFoil on the fly, run with the BL capture off and on: same results, and with the
+    // capture on every captured strip has a plausible boundary layer
+    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    PlaneXfl *pPlane = fixture::makePlane("BL plane");
+    std::vector<double> const alphas = {4.0};   // deg
+
+    auto runOTF = [pPlane, &alphas](std::string const &name, bool bCapture) -> PlaneOpp const*
+    {
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, name);
+        pPolar->setVelocity(10.0);              // m/s; Re about 1.5e5 on the main wing
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(true);
+        ViscExtOptions opts;
+        opts.m_bCaptureBL = bCapture;
+        PlaneTask::s_ViscExt = opts;
+        PlaneTask task;
+        task.setKeepOpps(true);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList(alphas);
+        task.run();
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+            if(pPolar->hasPOpp(Objects3d::POppAt(i))) return Objects3d::POppAt(i);
+        return nullptr;
+    };
+
+    PlaneOpp const *pOff = runOTF("OTF off", false);
+    PlaneOpp const *pOn  = runOTF("OTF on", true);
+    PlaneTask::s_ViscExt = saved;
+    QVERIFY2(pOff && pOn, "the OTF point did not converge");
+
+    // option off identity: the capture only reads the BL
+    QCOMPARE(pOn->aeroForces().CL(), pOff->aeroForces().CL());
+    QCOMPARE(pOn->aeroForces().CD(), pOff->aeroForces().CD());
+    QCOMPARE(pOn->nWOpps(), pOff->nWOpps());
+
+    constexpr double H_MIN = 1.3;   // turbulent flat plate H about 1.4; separated laminar flow up to about 10
+    constexpr double H_MAX = 10.0;
+    constexpr double X_TOL = 1.0e-6;  // XFoil's x/c at the TE is 1 within round-off (seen: 1+1.5e-8)
+    int nCaptured = 0, nStrips = 0;
+    for(int iw=0; iw<pOn->nWOpps(); iw++)
+    {
+        SpanDistribs const &sdOff = pOff->WOpp(iw).m_SpanDistrib;
+        SpanDistribs const &sd = pOn->WOpp(iw).m_SpanDistrib;
+        QVERIFY(sdOff.m_Ext.isEmpty());
+        QCOMPARE(sd.m_Ext.size(), sd.nStations());
+        QVERIFY(sd.m_PCd==sdOff.m_PCd);
+        QVERIFY(sd.m_XTrTop==sdOff.m_XTrTop);
+        nStrips += sd.nStations();
+        for(int m=0; m<sd.nStations(); m++)
+        {
+            if(!sd.m_Ext.hasFlag(m, StripExt::BLCaptured)) continue;
+            nCaptured++;
+            StripBL const &bl = sd.m_Ext.m_BL.at(m);
+            QVERIFY(bl.bCaptured);
+            QVERIFY(bl.xTop.size()>10 && bl.xBot.size()>10);
+            QCOMPARE(bl.cfTop.size(), bl.xTop.size());
+            QCOMPARE(bl.hBot.size(), bl.xBot.size());
+            QVERIFY2(bl.xTrTop>=0.0 && bl.xTrTop<=1.0+X_TOL, qPrintable(QString("wing %1 strip %2 xTrTop=%3").arg(iw).arg(m).arg(bl.xTrTop, 0, 'g', 17)));
+            QVERIFY2(bl.xTrBot>=0.0 && bl.xTrBot<=1.0+X_TOL, qPrintable(QString("wing %1 strip %2 xTrBot=%3 xBot.back=%4").arg(iw).arg(m).arg(bl.xTrBot, 0, 'g', 17).arg(bl.xBot.back(), 0, 'g', 17)));
+            QVERIFY(std::abs(bl.xTrTop-sd.m_XTrTop.at(m))<1.0e-9);   // blended as the strip's transition
+            QVERIFY(bl.thetaTE>0.0);
+            QVERIFY2(bl.hTE>H_MIN && bl.hTE<H_MAX, qPrintable(QString::number(bl.hTE)));
+            // downstream of the first stations near the stagnation point, H is within the physical range
+            for(size_t k=bl.hTop.size()/4; k<bl.hTop.size(); k++)
+                QVERIFY2(bl.hTop.at(k)>H_MIN*0.9 && bl.hTop.at(k)<H_MAX*1.5,
+                         qPrintable(QString("H=%1 at x=%2").arg(bl.hTop.at(k)).arg(bl.xTop.at(k))));
+            // the bubble is consistent with the sign of Cf: reversed flow at the station at the bubble's middle
+            if(bl.xSepTop>=0.0)
+            {
+                QVERIFY(bl.xSepTop<=bl.xTrTop+0.05);
+                if(bl.xReatTop>=0.0)
+                {
+                    QVERIFY(bl.xReatTop>bl.xSepTop);
+                    double const xmid = 0.5*(bl.xSepTop+bl.xReatTop);
+                    for(size_t k=1; k<bl.xTop.size(); k++)
+                    {
+                        if(bl.xTop.at(k-1)<=xmid && bl.xTop.at(k)>=xmid)
+                            QVERIFY(bl.cfTop.at(k-1)<0.0 || bl.cfTop.at(k)<0.0);
+                    }
+                }
+            }
+            else
+            {
+                QCOMPARE(bl.xReatTop, -1.0);
+            }
+        }
+    }
+    qDebug("BL captured on %d of %d strips", nCaptured, nStrips);
+    QVERIFY(nCaptured>0);
 }
 
 

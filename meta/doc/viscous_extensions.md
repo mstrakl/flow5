@@ -42,6 +42,12 @@ bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 
 - CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
   variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
   chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `flags`.
+- GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*, *2D dCl/dalpha (1/deg)*,
+  *LESP*, *Tail dyn. pressure ratio eta_t*; the curves are empty when no extension computed them.
+- CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
+  variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
+  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `eta_t`, `flags`,
+  then the BL columns of item 4.
   The extension columns are empty cells when not computed. `converged` is `SpanDistribs::m_bConverged` as upstream
   sets it: meaningful for on-the-fly XFoil polars only; with interpolated foil polars it stays 0 for every strip.
 
@@ -127,7 +133,74 @@ Planned.
 
 ## 4 BL visualisation
 
-Planned.
+Option `bl` (GUI: *Viscous extensions...*, group *Boundary layer*). Keeps the boundary layer (BL) of the XFoil
+on-the-fly calculations of each strip and shows it on the wings ("virtual oil flow"). **No new physics, no change
+of the results**: the capture only reads the converged XFoil solution (the lib test `blCaptureOnTheFly` checks that
+CL, CD and the strip drags are identical with the option off and on).
+
+**Needs a viscous polar with XFoil on-the-fly calculations** (polar dialog, viscous, "on the fly"). With an
+interpolated or inviscid polar the analysis log says once that no BL is captured, and nothing else happens.
+Not available for LLT polars.
+
+What is captured, per strip (`StripExt::m_BL`, `StripBL` in `flow5-lib/api/stripbl.h`; flag 16 *BL captured*):
+
+| Quantity | Definition |
+|---|---|
+| x | chordwise position x/c along the chord line from the LE, as XFoil's transition position (xoctr) |
+| Cf | tau_wall / (1/2 rho Qinf^2): based on the free stream dynamic pressure, as XFoil's BL plots; Cf < 0 = reversed flow |
+| H | dstar/theta |
+| dstar, theta | displacement and momentum thickness / chord |
+| Ue | edge velocity / Qinf |
+| xtr | transition position x/c (XFoil xoctr), top and bottom |
+| xsep | laminar separation: first Cf crossing from + to - at a station upstream of or at the transition station (the first station with x >= xtr); linear interpolation in x; -1 if none |
+| xreat | reattachment: the next Cf crossing from - to + after xsep, anywhere downstream (bubbles usually reattach turbulent); -1 if none (open separation to the TE) |
+| bubble length | xreat - xsep, -1 if there is no closed bubble |
+| theta_TE | (theta_top + theta_bot)/c at the trailing edge (for the tail wake item) |
+| H_TE | (dstar_top + dstar_bot)/(theta_top + theta_bot) at the trailing edge |
+
+The arrays run from the stagnation point to the trailing edge (XFoil stations 2..iblte; wake excluded).
+
+**Strips between two foils** (tau = relative position between the surface's foil A at 0 and foil B at 1, as for the
+strip drag): XFoil runs at each end foil with the strip's Cl and Re. The arrays are those of the **nearer foil**
+(tau < 0.5: A), because the two foils' x grids differ and interpolating the profiles would create artificial ones.
+The scalars (xtr, xsep, xreat, theta_TE, H_TE) are interpolated linearly in tau, like the strip's drag and
+transitions, so `xtr_top` equals the span distribution's XTrTop. A separation or reattachment that exists for only one
+of the two foils is taken from the nearer foil.
+
+How it is read: `XFoilTask::setConvergedCallback()` is called after each converged point of the on-the-fly Cl list
+(`processClList`) and of its retry (`processCl`), before the XFoil instance is reused for the next strip;
+`stripbl::fromXFoil()` reads the arrays as `XFoil::createXBL` and `XFoilTask::addXFoilData` index them. A strip whose
+XFoil point only converged through the fallback (interpolation in a Cl sweep) has no BL: the log lists it.
+
+**CLI**: `run-polar ... --ext bl=1 --strip-csv strips.csv` adds the columns `xtr_top, xsep_top, xreat_top,
+bubble_len_top, xtr_bot, xsep_bot, xreat_bot, bubble_len_bot, theta_te, h_te` (x/c; -1 = none; empty when not
+captured). `--bl-csv bl.csv` writes the full arrays, one row per (point, wing, strip, side, station): columns
+`<variable>, wing, strip, side (top/bot), x, cf, h, dstar, theta, ue`. Without captured BL the file has only its
+header and the JSON has a warning.
+
+**GUI** (plane operating point, 3D view, *Display* tab):
+
+- *Strip overlay* combo box: colours each strip, both sides, with a per-strip quantity, with a colour legend (name
+  and unit). Entries: local sweep (deg), Re normal to c/4, 2D dCl/dalpha (1/deg), LESP, eta_t, flags (bitmask,
+  scale 0..31), x_tr top/bottom, laminar separation top, bubble length top/bottom (x/c), theta_TE/c, H_TE. Strips
+  without a value are not coloured; with no data at all the legend says "no data". Off at start, not saved.
+  Choosing an overlay turns off the Cp/Gamma/pressure colour maps (one legend). The table of entries is
+  `stripoverlay::variables()` in `flow5-app/modules/xplane/glview/stripoverlay.cpp`: other items add a line there.
+- *Separation bubbles* check box: laminar separation lines (red) and reattachment lines (blue), across each strip,
+  top and bottom; a bubble shows as a band between them.
+
+Limitations:
+
+- XFoil's bubble lengths at low Re are typically 0.05c-0.10c shorter than measured (oil flow); the positions inherit
+  this. Not validated against measurements here.
+- One BL per strip at the strip's Cl and Re; no spanwise BL flow (strip theory).
+- Run-time only: a reloaded project has no BL. Not available for interpolated polars or LLT.
+- No per-strip BL graph in the GUI yet; use `--bl-csv`.
+
+Validation: lib tests `stripBLFindBubble` (synthetic Cf), `stripBLBlend`, `blCaptureOnTheFly` (fixture plane,
+10 m/s, alpha 4 deg: arrays non-empty, 0 <= xtr <= 1, 1.3 < H_TE < 10, bubble consistent with the sign of Cf,
+results identical with the option off); CLI test of the CSV headers; GUI tests (overlay with empty data, offscreen
+screenshots).
 
 ## 5 Tail wake
 
@@ -263,3 +336,6 @@ Approved by the owner on 2026-12-09; each item section gives the details when it
 | eta_t | Tail dynamic pressure ratio q_tail / q_inf; output only unless `tailwake_apply=1` |
 | LESP_crit | Critical leading edge suction parameter, default 0.2, settable (`lesp_crit`) |
 | dCl/dalpha 2D | Per degree |
+| BL Cf | tau_wall/(1/2 rho Qinf^2), free stream based, as XFoil's BL plots; x as x/c along the chord line from the LE |
+| Laminar separation / reattachment | First Cf +/- crossing at or upstream of the transition station / next -/+ crossing; -1 = none |
+| BL between two foils | Arrays of the nearer foil (tau<0.5: A); scalars interpolated in tau |

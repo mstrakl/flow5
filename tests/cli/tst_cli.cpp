@@ -1282,7 +1282,8 @@ void TestCli::runPolarExtAndStripCsv()
     QStringList const header = cli::stripCsvHeader("alpha_deg");
     QCOMPARE(lines.at(0), header.join(','));
     QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
-                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,flags"));
+                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,flags,"
+                                  "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te"));
     QCOMPARE(lines.size(), 1 + 2*nStrips);
     QStringList row = lines.at(1).split(',');
     QCOMPARE(row.size(), header.size());
@@ -1299,6 +1300,16 @@ void TestCli::runPolarExtAndStripCsv()
     r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "2", "--save", path("ext2.fl5"), "--strip-csv", strips});
     QCOMPARE(r.code, cli::EXIT_FAILED);
     QVERIFY(r.json["error"].toString().contains("--force"));
+
+    // --bl-csv: with an inviscid polar no BL is captured: header only, and a warning that says why
+    QString blcsv = path("bl.csv");
+    r = runCli(base + QStringList{"--ext", "bl=1", "--bl-csv", blcsv, "--force"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["bl_csv"].toString(), QFileInfo(blcsv).absoluteFilePath());
+    lines = QString::fromUtf8(fileBytes(blcsv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 1);
+    QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,side,x,cf,h,dstar,theta,ue"));
+    QVERIFY2(QJsonDocument(r.json["warnings"].toArray()).toJson().contains("no boundary layer was captured"), qPrintable(r.err));
 }
 
 

@@ -32,6 +32,7 @@
 #include <QCheckBox>
 #include <QSlider>
 #include <QSettings>
+#include <QComboBox>
 
 #include <interfaces/opengl/controls/gl3dcontrols.h>
 
@@ -50,6 +51,7 @@ class POpp3dCtrls : public QTabWidget
     Q_OBJECT
     friend class XPlane;
     friend class gl3dXPlaneView;
+    friend class TestGui; // tests/gui
 
     public:
         POpp3dCtrls(gl3dXflView*p3dView, QWidget *pParent=nullptr);
@@ -70,6 +72,13 @@ class POpp3dCtrls : public QTabWidget
         void saveSettings(QSettings &settings);
 
         bool needsColorLegend() const;
+
+        /** the strip overlay of the 3D view: 0 = none, i>0 = entry i-1 of stripoverlay::variables() */
+        int stripOverlay() const {return m_iStripOverlay;}
+        void setStripOverlay(int iOverlay);
+
+        static QColor bubbleSeparationColour()   {return QColor(220, 40, 40);}   /**< laminar separation lines */
+        static QColor bubbleReattachmentColour() {return QColor(40, 90, 230);}   /**< reattachment lines */
         bool isFlowActive() const {return m_pchFlow->isChecked();}
 
         void checkPanels(bool b);
@@ -110,6 +119,8 @@ class POpp3dCtrls : public QTabWidget
         void onAnimatePOpp();
         void onAnimatePOppSingle();
         void onAnimatePOppSpeed(int val);
+        void onStripOverlay(int iOverlay);
+        void onBubbleLines();
 
     private:
 
@@ -125,6 +136,8 @@ class POpp3dCtrls : public QTabWidget
         QCheckBox *m_pchStab, *m_pchWind;
         QCheckBox *m_pchHPlane;
         QCheckBox *m_pchPickPanel;
+        QComboBox *m_pcbStripOverlay;
+        QCheckBox *m_pchBubbleLines;
 
         QCheckBox *m_pchPOppAnimate;
         QSlider *m_pslAnimPOppSpeed;
@@ -149,6 +162,8 @@ class POpp3dCtrls : public QTabWidget
         bool m_b3dCp;
         bool m_bCoG;
         bool m_bWindAxes, m_bStabAxes;
+        int m_iStripOverlay;                /**< viscous extensions: the strip overlay, 0 = none; not saved, off at start */
+        bool m_bBubbleLines;                /**< viscous extensions: the laminar separation and reattachment lines; not saved */
         bool m_bAnimateWOpp;                /**< true if there is an animation going on for an operating point */
         bool m_bAnimateWOppPlus;            /**< true if the animation is going in aoa crescending order */
         int m_posAnimateWOpp;       /**< the current animation aoa ind ex for WOpp animation */

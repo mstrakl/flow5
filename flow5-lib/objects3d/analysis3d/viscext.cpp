@@ -170,6 +170,7 @@ void StripExt::resize(int n)
     m_PanelForce.assign(n, Vector3d());
     m_PanelMoment.assign(n, Vector3d());
     m_PanelM0.assign(n, Vector3d());
+    m_BL.assign(n, StripBL());
 }
 
 
@@ -185,4 +186,5 @@ void StripExt::clear()
     m_PanelForce.clear();
     m_PanelMoment.clear();
     m_PanelM0.clear();
+    m_BL.clear();
 }

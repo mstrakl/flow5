@@ -40,6 +40,7 @@
 
 #include <fl5lib_global.h>
 #include <vector3d.h>
+#include <stripbl.h>
 
 
 struct FL5LIB_EXPORT ViscExtOptions
@@ -122,6 +123,7 @@ struct FL5LIB_EXPORT StripExt
 
         bool hasFlag(int m, StripFlag flag) const {return (m_Flags.at(m) & flag) != 0;}
         void setFlag(int m, StripFlag flag) {m_Flags[m] |= flag;}
+        void clearFlag(int m, StripFlag flag) {m_Flags[m] &= ~int(flag);}
 
     public:
         std::vector<double> m_Sweep_deg;    /**< local quarter-chord sweep angle, in degrees */
@@ -136,4 +138,5 @@ struct FL5LIB_EXPORT StripExt
         std::vector<Vector3d> m_PanelForce;  /**< force of the panel pressures on the strip, in N/q and in body axes */
         std::vector<Vector3d> m_PanelMoment; /**< moment of m_PanelForce about the polar's CoG, in N.m/q and in body axes */
         std::vector<Vector3d> m_PanelM0;     /**< sum of (force point) x (panel force . wind normal), in N.m/q: the strip's part of AeroForces::M0 */
+        std::vector<StripBL> m_BL;          /**< item 4: boundary layer of the strips, on-the-fly XFoil only; valid where the flag BLCaptured is set */
 };

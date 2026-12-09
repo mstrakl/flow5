@@ -50,4 +50,18 @@ namespace cli
      * @return the CSV text with its header line
      */
     QString stripCsvText(QString const &variableKey, std::vector<StripCsvPoint> const &points);
+
+    /** The column names of the boundary layer CSV; the first column is the polar's variable */
+    QStringList blCsvHeader(QString const &variableKey);
+
+    /**
+     * The boundary layers captured with the viscous extension bl=1 (SpanDistribs::m_Ext.m_BL): one row per
+     * (operating point, wing, strip, side, BL station), stations from the stagnation point to the trailing edge.
+     * Columns: the polar's variable, wing, strip, side (top/bot), x (x/c), cf (based on the free stream dynamic
+     * pressure), h (dstar/theta), dstar and theta (fractions of the chord), ue (Ue/Qinf).
+     * Strips without captured BL have no row.
+     * @param nRows set to the number of data rows
+     * @return the CSV text with its header line
+     */
+    QString blCsvText(QString const &variableKey, std::vector<StripCsvPoint> const &points, int &nRows);
 }

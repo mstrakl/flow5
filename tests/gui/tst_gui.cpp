@@ -32,6 +32,10 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QImage>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDockWidget>
@@ -64,6 +68,9 @@
 #include <interfaces/widgets/customwts/cptableview.h>
 #include <interfaces/widgets/customwts/intedit.h>
 #include <modules/xplane/controls/planeexplorer.h>
+#include <modules/xplane/controls/popp3dctrls.h>
+#include <modules/xplane/glview/gl3dxplaneview.h>
+#include <modules/xplane/glview/stripoverlay.h>
 #include <modules/xplane/controls/stabtimectrls.h>
 #include <modules/xplane/xplane.h>
 
@@ -125,6 +132,8 @@ class TestGui : public QObject
         void deletingAllPOppsEmptiesThePolars();
         void foilRepanelRefreshesDerivedGeometry();
         void viscExtDlgRoundTripsOptions();
+        void stripOverlayWithoutData();
+        void stripOverlayScreenshots();
 
     private:
         void loadIntoXPlane();
@@ -506,6 +515,101 @@ void TestGui::viscExtDlgRoundTripsOptions()
     QCOMPARE(PlaneOpp::variableName(20), std::string("Local sweep (deg)"));
 
     ViscExtDlg::applyOptions(saved);
+}
+
+
+void TestGui::stripOverlayWithoutData()
+{
+    // the fixture's T1 polar is inviscid: no StripExt results; every overlay entry must draw nothing and not crash
+    loadIntoXPlane();
+    PlaneOpp *pPOpp = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(m_pT1Polar->hasPOpp(Objects3d::POppAt(i))) pPOpp = Objects3d::POppAt(i);
+    QVERIFY(pPOpp);
+    m_pXPlane->setPlaneOpp(pPOpp);
+    m_pXPlane->on3dView();
+    for(int iw=0; iw<pPOpp->nWOpps(); iw++) QVERIFY(pPOpp->WOpp(iw).m_SpanDistrib.m_Ext.isEmpty());
+
+    POpp3dCtrls *pCtrls = m_pXPlane->m_pPOpp3dCtrls;
+    QComboBox *pCombo = nullptr;
+    for(QComboBox *pcb : pCtrls->findChildren<QComboBox*>())
+        if(pcb->count()>0 && pcb->itemText(0)=="Strip overlay: none") pCombo = pcb;
+    QVERIFY2(pCombo, "no strip overlay combo box in the 3D controls");
+    QCOMPARE(pCombo->count(), int(stripoverlay::variables().size())+1);
+    QCOMPARE(pCtrls->stripOverlay(), 0);   // off by default
+
+    for(int i=0; i<pCombo->count(); i++)
+    {
+        pCtrls->setStripOverlay(i);
+        QCOMPARE(pCtrls->stripOverlay(), i);
+        m_pXPlane->updateView();
+        m_pXPlane->m_pgl3dXPlaneView->grabFramebuffer();   // renders, if the platform has OpenGL
+        QCOMPARE(pCtrls->needsColorLegend(), i>0);
+    }
+    pCtrls->setStripOverlay(0);
+}
+
+
+void TestGui::stripOverlayScreenshots()
+{
+    // a viscous T1 polar with XFoil on the fly and the BL capture, rendered offscreen to build/<config>/tests/screens/
+    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    PlanePolar *pPolar = fixture::makePolar(m_pPlane, xfl::T1POLAR, "T1 OTF BL");
+    pPolar->setVelocity(10.0);   // m/s
+    pPolar->setViscous(true);
+    pPolar->setViscOnTheFly(true);
+    ViscExtOptions opts;
+    opts.m_bCaptureBL = true;
+    PlaneTask::s_ViscExt = opts;
+    {
+        PlaneTask task;
+        task.setKeepOpps(true);
+        task.setObjects(m_pPlane, pPolar);
+        task.setOppList({6.0});   // deg
+        task.run();
+    }
+    PlaneTask::s_ViscExt = saved;
+
+    PlaneOpp *pPOpp = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(pPolar->hasPOpp(Objects3d::POppAt(i))) pPOpp = Objects3d::POppAt(i);
+    QVERIFY2(pPOpp, "the OTF operating point did not converge");
+    QVERIFY(!pPOpp->WOpp(0).m_SpanDistrib.m_Ext.isEmpty());
+
+    m_pMainFrame->handleIOResults(false);
+    m_pXPlane->setPlane(m_pPlane);
+    m_pXPlane->setPolar(pPolar);
+    m_pXPlane->setPlaneOpp(pPOpp);
+    m_pXPlane->on3dView();
+
+    POpp3dCtrls *pCtrls = m_pXPlane->m_pPOpp3dCtrls;
+    pCtrls->m_bBubbleLines = true;
+    int iSep = 0, iXtr = 0;
+    for(int i=0; i<int(stripoverlay::variables().size()); i++)
+    {
+        if(stripoverlay::variables().at(i).name=="Laminar sep. top") iSep = i+1;
+        if(stripoverlay::variables().at(i).name=="x_tr top")         iXtr = i+1;
+    }
+    QVERIFY(iSep>0 && iXtr>0);
+
+    QDir().mkpath("screens");
+    gl3dXPlaneView *pView = m_pXPlane->m_pgl3dXPlaneView;
+    pView->resize(1200, 800);
+    for(int iOverlay : {iXtr, iSep})
+    {
+        pCtrls->setStripOverlay(iOverlay);
+        m_pXPlane->updateView();
+        QImage img = pView->grabFramebuffer();
+        if(img.isNull() || img.width()==0)
+        {
+            QSKIP("QOpenGLWidget::grabFramebuffer returned a null image: no OpenGL context on this platform (offscreen)");
+        }
+        QString const file = QString("screens/strip_overlay_%1.png").arg(iOverlay);
+        QVERIFY(img.save(file));
+        qDebug("screenshot %s (%dx%d)", qPrintable(QFileInfo(file).absoluteFilePath()), img.width(), img.height());
+    }
+    pCtrls->setStripOverlay(0);
+    pCtrls->m_bBubbleLines = false;
 }
 
 

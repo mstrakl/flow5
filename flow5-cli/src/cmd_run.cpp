@@ -385,7 +385,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     ParsedArgs parsed;
-    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv"}, {"--force"}, parsed);
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv"}, {"--force"}, parsed);
     if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
     if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
     if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
@@ -420,12 +420,13 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     QString csvPath = parsed.options.value("--csv");
     QString logPath = parsed.options.value("--log");
     QString stripCsvPath = parsed.options.value("--strip-csv");
+    QString blCsvPath = parsed.options.value("--bl-csv");
 
     if(sameFile(projectPath, savePath))
         return fail(QString("--save %1 is the input project; the input is never modified, give another file").arg(savePath));
     if(QFileInfo::exists(savePath) && !parsed.hasFlag("--force"))
         return fail(QString("--save file %1 exists; use --force to overwrite it").arg(savePath));
-    for(QString const &outPath : {csvPath, logPath, stripCsvPath})
+    for(QString const &outPath : {csvPath, logPath, stripCsvPath, blCsvPath})
     {
         if(outPath.isEmpty()) continue;
         if(sameFile(projectPath, outPath) || sameFile(savePath, outPath))
@@ -706,6 +707,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         QString werr;
         if(!writeFileAtomic(stripCsvPath, stripCsvText(var.key, stripPoints).toUtf8(), werr)) return fail("could not write the strip CSV: "+werr);
         r.json["strip_csv"] = QFileInfo(stripCsvPath).absoluteFilePath();
+    }
+
+    if(!blCsvPath.isEmpty())
+    {
+        QString werr;
+        int nBLRows = 0;
+        QString const text = blCsvText(var.key, stripPoints, nBLRows);
+        if(!writeFileAtomic(blCsvPath, text.toUtf8(), werr)) return fail("could not write the BL CSV: "+werr);
+        r.json["bl_csv"] = QFileInfo(blCsvPath).absoluteFilePath();
+        if(nBLRows==0)
+            ctx.warnings.append("--bl-csv: no boundary layer was captured; it needs --ext bl=1 and a viscous polar with XFoil on-the-fly calculations");
     }
 
     err = saveProjectAtomic(savePath);
