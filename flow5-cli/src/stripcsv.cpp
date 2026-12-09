@@ -102,6 +102,7 @@ namespace
             {"lesp",       [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_LESP, m);}},
             {"cl_margin",  [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_ClMargin, m);}},   // Clmax_2D(Re) - Cl_strip
             {"eta_t",      [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_EtaT, m);}},
+            {"v_ratio",    [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_VRatio, m);}},   // |V_inf + v_prop|/V_inf at the strip c/4 (item 8)
             {"flags",      [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_Flags, m);}},   // StripExt::StripFlag bitmask
             // item 4, BL capture: x/c; -1 = no separation/reattachment/closed bubble; empty if not captured
             {"xtr_top",        [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.xTrTop;});}},

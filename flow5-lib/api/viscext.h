@@ -41,6 +41,7 @@
 #include <fl5lib_global.h>
 #include <vector3d.h>
 #include <stripbl.h>
+#include <propslipstream.h>
 
 
 struct FL5LIB_EXPORT ViscExtOptions
@@ -90,8 +91,14 @@ struct FL5LIB_EXPORT ViscExtOptions
         bool m_bStallDiagnostics = false;   /**< key "diag" */
         double m_LESPCrit = 0.2;            /**< key "lesp_crit": critical leading edge suction parameter, dimensionless, > 0 */
 
-        // item 8: propeller slipstream
-        // (no fields yet)
+        // item 8: propeller slipstream (propslipstream.h); the propellers are not stored in the .fl5 project, they are set by the
+        // drivers (CLI run-polar --props <file.json>, GUI viscous extensions dialog) and are not part of toString()/fromKeyValues()
+        bool m_bPropSlipstream = false;     /**< key "prop": add the slipstream of m_Props to the onset flow of the panel analysis */
+        bool m_bPropForces = false;         /**< key "prop_forces": add the propellers' thrust and torque reaction to the plane's forces */
+        std::vector<PropDef> m_Props;       /**< the propellers; used if m_bPropSlipstream */
+
+        /** true if the slipstream option is on and at least one propeller is defined */
+        bool propActive() const {return m_bPropSlipstream && !m_Props.empty();}
 
         // item 9: body boundary layer
         bool m_bBodyBL = false;             /**< key "bodybl": body boundary layer drag replaces the flat-plate fuselage drag */
@@ -118,7 +125,7 @@ struct FL5LIB_EXPORT StripExt
         };
 
     public:
-        /** resizes all arrays to n strips and sets all values to zero */
+        /** resizes all arrays to n strips and sets all values to zero, except m_VRatio which is set to 1 */
         void resize(int n);
         void clear();
         bool isEmpty() const {return m_Flags.empty();}
@@ -135,6 +142,8 @@ struct FL5LIB_EXPORT StripExt
         std::vector<double> m_LESP;         /**< leading edge suction parameter, dimensionless */
         std::vector<double> m_EtaT;         /**< tail dynamic pressure ratio q_local/q_inf, dimensionless; set on the elevator strips (and to 1 elsewhere) by the tail wake option */
         std::vector<double> m_ClMargin;     /**< Clmax_2D(Re) - Cl_strip, dimensionless; Clmax from the polar mesh at the strip's Re */
+        std::vector<double> m_VRatio;       /**< item 8: |V_inf + v_prop|/V_inf at the strip's quarter-chord point, dimensionless; 1 outside the slipstream (resize() sets 1) */
+        std::vector<Vector3d> m_VSlip;      /**< item 8: propeller induced velocity at the strip's quarter-chord point divided by V_inf, body axes; used in the Kutta-Joukowski strip force */
         std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
 
         // item 5: pressure force of the strip, kept to scale it by eta_t (filled by panel3/panel4ComputeStrips when sized)

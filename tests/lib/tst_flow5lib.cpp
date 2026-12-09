@@ -29,6 +29,7 @@
  * operating points, and the .fl5 project round trip.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -60,6 +61,8 @@
 #include <api/stalldiag.h>
 #include <api/stripbl.h>
 #include <api/viscext.h>
+#include <api/propslipstream.h>
+#include <api/propjson.h>
 #include <api/sweepcorrection.h>
 #include <api/surface.h>
 #include <api/xmlplanepolarreader.h>
@@ -537,6 +540,13 @@ class TestFlow5Lib : public QObject
         void bodyBLOffByDefault();
         void bodyBLInTask();
         void bodyBLUeFallback();
+        void propMomentumTheory();
+        void propSlipstreamField();
+        void propJsonParsing();
+        void propOffAndZeroThrustLeaveResultsUnchanged();
+        void propThrustIncreasesLift();
+        void propTwinCounterRotatingHaveNoRoll();
+        void propFixedLiftPolarConverges();
 };
 
 
@@ -1245,6 +1255,8 @@ void TestFlow5Lib::viscExtParsesEachKey_data()
     QTest::newRow("ncrit_band")     << "ncrit_band=dlr"    << QString(off).replace("ncrit_band=off", "ncrit_band=dlr");
     QTest::newRow("tu preset")      << "tu=thermal"        << QString(off).replace("tu=0.1", "tu=0.5");
     QTest::newRow("tu value")       << "tu=0.07"           << QString(off).replace("tu=0.1", "tu=0.07");
+    QTest::newRow("prop")           << "prop=1"            << QString(off).replace("prop=0", "prop=1");
+    QTest::newRow("prop_forces")    << "prop_forces=1"     << QString(off).replace("prop_forces=0", "prop_forces=1");
     QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
 }
 
@@ -2128,4 +2140,291 @@ void TestFlow5Lib::bodyBLInTask()
 
 
 QTEST_GUILESS_MAIN(TestFlow5Lib)
+namespace
+{
+    /** a tractor in front of the root of the fixture's main wing, on the x axis (body axes: x aft, y right, z up) */
+    PropDef nosePropeller(double thrust_N, double torque_Nm, double y_m=0.0, int rotation=1)
+    {
+        PropDef p;
+        p.m_Name = "test";
+        p.m_Hub.set(-0.15, y_m, 0.0);
+        p.m_Axis.set(-1.0, 0.0, 0.0);
+        p.m_Diameter_m = 0.3;
+        p.m_HubDiameter_m = 0.03;
+        p.m_Rotation = rotation;
+        p.m_Thrust_N = thrust_N;
+        p.m_Torque_Nm = torque_Nm;
+        return p;
+    }
+
+    struct PropRun
+    {
+        std::vector<double> CL, CD, Cm, Cl, Cn;
+        std::vector<double> maxVRatio;   // largest strip V/V_inf of the main wing, NaN if not computed
+    };
+
+    PropRun runWithProps(ViscExtOptions const &opts, xfl::enumPolarType type=xfl::T1POLAR)
+    {
+        ViscExtOptions const saved = PlaneTask::s_ViscExt;
+        PlaneTask::s_ViscExt = opts;
+        PlaneXfl *pPlane = fixture::makePlane("Prop plane");
+        PlanePolar *pPolar = nullptr;
+        if(type==xfl::T1POLAR) pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        else
+        {
+            pPolar = fixture::makePolar(pPlane, type, "T2 polar");
+            PlaneTask task;
+            task.setKeepOpps(true);
+            task.setObjects(pPlane, pPolar);
+            task.setOppList(ALPHAS_DEG);
+            task.run();
+        }
+        PlaneTask::s_ViscExt = saved;
+
+        PropRun r;
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+        {
+            PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+            if(!pPolar->hasPOpp(pPOpp)) continue;
+            AeroForces const &af = pPOpp->aeroForces();
+            r.CL.push_back(af.CL());
+            r.CD.push_back(af.CD());
+            r.Cm.push_back(af.Cm());
+            r.Cl.push_back(af.Cli());
+            r.Cn.push_back(af.Cni());
+            std::vector<double> const &vr = pPOpp->WOpp(0).m_SpanDistrib.m_Ext.m_VRatio;
+            r.maxVRatio.push_back(vr.empty() ? std::nan("") : *std::max_element(vr.begin(), vr.end()));
+        }
+        return r;
+    }
+}
+
+
+void TestFlow5Lib::propMomentumTheory()
+{
+    double const rho = 1.225, V = 15.0, D = 0.25, A = PI*D*D/4.0;
+    for(double T : {0.0, 1.0, 8.0, 50.0, -2.0})
+    {
+        double const a = propslip::axialInduction(T, rho, A, V);
+        QVERIFY(std::isfinite(a));
+        QVERIFY(std::abs(propslip::thrustFromInduction(a, rho, A, V)-T)<1.e-10*std::max(1.0, std::abs(T)));
+        QVERIFY(T>=0.0 ? a>=0.0 : a<0.0);
+    }
+    QCOMPARE(propslip::axialInduction(0.0, rho, A, V), 0.0);
+    // the momentum theory limit and invalid inputs
+    QVERIFY(std::isnan(propslip::axialInduction(-0.5*rho*A*V*V, rho, A, V)));
+    QVERIFY(std::isnan(propslip::axialInduction(1.0, rho, A, 0.0)));
+
+    // axial development: 0 far upstream, a V at the disk, 2 a V far downstream; the tube contracts to R sqrt((1+a)/(1+2a))
+    double const a = propslip::axialInduction(8.0, rho, A, V), R = D/2.0;
+    QVERIFY(std::abs(propslip::axialVelocity(a, V, R, 0.0)-a*V)<1.e-12);
+    QVERIFY(std::abs(propslip::axialVelocity(a, V, R, 1.e4)-2.0*a*V)<1.e-6);
+    QVERIFY(std::abs(propslip::axialVelocity(a, V, R, -1.e4))<1.e-6);
+    QVERIFY(std::abs(propslip::tubeRadius(a, V, R, 0.0)-R)<1.e-12);
+    QVERIFY(std::abs(propslip::tubeRadius(a, V, R, 1.e4)-R*std::sqrt((1.0+a)/(1.0+2.0*a)))<1.e-6);
+
+    // coefficients: T = CT rho n^2 D^4, Q = CP rho n^2 D^5 / (2 pi)
+    PropDef p = nosePropeller(0.0, 0.0);
+    p.m_Mode = PropDef::Coefficients;
+    p.m_CT = 0.1; p.m_CP = 0.05; p.m_rpm = 6000.0;
+    double const n = 100.0;
+    QVERIFY(std::abs(p.thrust_N(rho) - 0.1*rho*n*n*std::pow(0.3, 4))<1.e-12);
+    QVERIFY(std::abs(p.torque_Nm(rho) - 0.05*rho*n*n*std::pow(0.3, 5)/(2.0*PI))<1.e-12);
+}
+
+
+void TestFlow5Lib::propSlipstreamField()
+{
+    double const rho = 1.225, V = 15.0;
+    PropDef prop = nosePropeller(8.0, 0.4);
+    propslip::DiskState disk;
+    std::string err;
+    QVERIFY2(propslip::makeDiskState(prop, Vector3d(V, 0.0, 0.0), rho, disk, err), err.c_str());
+    QVERIFY(disk.m_a>0.0);
+    QVERIFY(std::abs(disk.m_Vax-V)<1.e-12);
+
+    // far downstream on the axis: V (1 + 2a); outside the tube: nothing
+    Vector3d const far = prop.m_Hub + Vector3d(1000.0, 0.0, 0.0);
+    propslip::FieldPoint fp = propslip::inducedFlow(disk, far);
+    QVERIFY(fp.m_bInside);
+    QVERIFY(std::abs((V+fp.m_V.x)/V - (1.0+2.0*disk.m_a))<1.e-6);
+    QVERIFY(std::abs(fp.m_dH-disk.m_dH)<1.e-12);
+    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(1.0, 0.0, 0.2));
+    QVERIFY(!fp.m_bInside);
+    QCOMPARE(fp.m_V.norm(), 0.0);
+    QCOMPARE(fp.m_dH, 0.0);
+    // far upstream inside the stream tube: no induced velocity
+    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(-1000.0, 0.0, 0.0));
+    QVERIFY(fp.m_V.norm()<1.e-6);
+
+    // continuity of the axial velocity through the disk, total pressure jump behind it only
+    propslip::FieldPoint const up = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(-1.e-9, 0.0, 0.05));
+    propslip::FieldPoint const dn = propslip::inducedFlow(disk, prop.m_Hub + Vector3d( 1.e-9, 0.0, 0.05));
+    QVERIFY(std::abs(up.m_V.x-dn.m_V.x)<1.e-6);
+    QVERIFY(std::abs(up.m_V.x-disk.m_a*V)<1.e-6);
+    QCOMPARE(up.m_dH, 0.0);
+    QVERIFY(dn.m_dH>0.0);
+
+    // swirl r v_theta = K behind the disk, in the sense of the rotation: right-handed about -x turns +z into +y
+    double const r = 0.1;
+    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(0.5, 0.0, r));
+    QVERIFY(std::abs(fp.m_V.y*r - disk.m_K)<1.e-9);
+    QVERIFY(fp.m_V.y>0.0);
+    prop.m_Rotation = -1;
+    QVERIFY(propslip::makeDiskState(prop, Vector3d(V, 0.0, 0.0), rho, disk, err));
+    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(0.5, 0.0, r));
+    QVERIFY(fp.m_V.y<0.0);
+    // the angular momentum flux equals the torque: rho V(1+a) K pi (R^2 - Rh^2) = Q
+    double const R = prop.m_Diameter_m/2.0, Rh = prop.m_HubDiameter_m/2.0;
+    QVERIFY(std::abs(rho*V*(1.0+disk.m_a)*disk.m_K*PI*(R*R-Rh*Rh) - 0.4)<1.e-12);
+
+    // refusals: no forward flow (static thrust or wrong axis)
+    QVERIFY(!propslip::makeDiskState(prop, Vector3d(0.0, 0.0, 0.0), rho, disk, err));
+    QVERIFY(QString::fromStdString(err).contains("forward flow"));
+    prop.m_Axis.set(1.0, 0.0, 0.0);
+    QVERIFY(!propslip::makeDiskState(prop, Vector3d(V, 0.0, 0.0), rho, disk, err));
+    prop = nosePropeller(8.0, 0.4);
+    prop.m_HubDiameter_m = 0.3;
+    QVERIFY(!prop.check(err));
+    QVERIFY(QString::fromStdString(err).contains("hub diameter"));
+}
+
+
+void TestFlow5Lib::propJsonParsing()
+{
+    std::vector<PropDef> props;
+    QString err;
+    QByteArray const good = R"({"propellers": [{"name": "nose", "hub_m": [-0.1, 0, 0.02], "diameter_m": 0.25, "hub_diameter_m": 0.03,
+                                "rotation": -1, "thrust_N": 8, "torque_Nm": 0.4},
+                               {"hub_m": [0, 0.5, 0], "axis": [-1, 0, 0.1], "diameter_m": 0.2, "CT": 0.1, "CP": 0.05, "rpm": 8000}]})";
+    QVERIFY2(propjson::fromJson(good, props, err), err.toStdString().c_str());
+    QCOMPARE(int(props.size()), 2);
+    QCOMPARE(props.at(0).m_Rotation, -1);
+    QCOMPARE(props.at(0).m_Thrust_N, 8.0);
+    QCOMPARE(props.at(1).m_Mode, PropDef::Coefficients);
+    QCOMPARE(props.at(1).m_Axis.z, 0.1);
+
+    // round trip
+    std::vector<PropDef> again;
+    QVERIFY(propjson::fromJson(propjson::toJson(props), again, err));
+    QVERIFY(again==props);
+
+    // clear refusals
+    struct Bad {QByteArray json; QString inMessage;};
+    std::vector<Bad> const bads = {
+        {"{", "invalid JSON"},
+        {R"({"props": []})", "expected {\"propellers\""},
+        {R"([{"hub_m": [0,0,0], "diameter_m": 0.2}])", "either \"thrust_N\""},
+        {R"([{"hub_m": [0,0], "diameter_m": 0.2, "thrust_N": 1}])", "\"hub_m\" must be an array of 3 numbers"},
+        {R"([{"hub_m": [0,0,0], "diameter_m": -0.2, "thrust_N": 1}])", "diameter"},
+        {R"([{"hub_m": [0,0,0], "diameter_m": 0.2, "thrust_N": 1, "colour": 2}])", "unknown key \"colour\""},
+        {R"([{"name": "p2", "hub_m": [0,0,0], "diameter_m": 0.2, "thrust_N": 1, "rotation": 2}])", "propeller 1 'p2': \"rotation\""},
+        {R"([{"hub_m": [0,0,0], "diameter_m": 0.2, "CT": 0.1, "rpm": 100}])", "missing \"CP\""},
+    };
+    for(Bad const &bad : bads)
+    {
+        props.clear();
+        QVERIFY(!propjson::fromJson(bad.json, props, err));
+        QVERIFY2(err.contains(bad.inMessage), (err + " / expected: " + bad.inMessage).toStdString().c_str());
+    }
+}
+
+
+void TestFlow5Lib::propOffAndZeroThrustLeaveResultsUnchanged()
+{
+    PropRun const off = runWithProps(ViscExtOptions());
+    globals::deleteObjects();
+
+    // option on without a propeller: not active
+    ViscExtOptions noProp;
+    noProp.m_bPropSlipstream = true;
+    QVERIFY(!noProp.anyActive());
+    PropRun const none = runWithProps(noProp);
+    globals::deleteObjects();
+
+    // a propeller without thrust nor torque: the solution is that without propeller
+    ViscExtOptions zero;
+    zero.m_bPropSlipstream = true;
+    zero.m_Props = {nosePropeller(0.0, 0.0)};
+    PropRun const z = runWithProps(zero);
+
+    QCOMPARE(int(off.CL.size()), int(ALPHAS_DEG.size()));
+    QCOMPARE(int(z.CL.size()), int(ALPHAS_DEG.size()));
+    for(int i=0; i<int(off.CL.size()); i++)
+    {
+        QVERIFY(none.CL.at(i)==off.CL.at(i) && none.CD.at(i)==off.CD.at(i) && none.Cm.at(i)==off.Cm.at(i));
+        QVERIFY(std::isnan(off.maxVRatio.at(i)));
+        QVERIFY(std::abs(z.CL.at(i)-off.CL.at(i))<1.e-12);
+        QVERIFY(std::abs(z.CD.at(i)-off.CD.at(i))<1.e-12);
+        QVERIFY(std::abs(z.Cm.at(i)-off.Cm.at(i))<1.e-12);
+        QVERIFY(std::abs(z.Cl.at(i)-off.Cl.at(i))<1.e-12);
+        QCOMPARE(z.maxVRatio.at(i), 1.0);
+    }
+}
+
+
+void TestFlow5Lib::propThrustIncreasesLift()
+{
+    PropRun const off = runWithProps(ViscExtOptions());
+    globals::deleteObjects();
+    ViscExtOptions on;
+    on.m_bPropSlipstream = true;
+    on.m_Props = {nosePropeller(2.0, 0.0)};
+    PropRun const t2 = runWithProps(on);
+    globals::deleteObjects();
+    on.m_Props = {nosePropeller(6.0, 0.0)};
+    PropRun const t6 = runWithProps(on);
+
+    for(int i=0; i<int(off.CL.size()); i++)
+    {
+        if(ALPHAS_DEG.at(i)<=0.0) continue; // near zero lift the sign of the change depends on the twist and the camber
+        QVERIFY2(t2.CL.at(i)>off.CL.at(i), "the slipstream must increase the lift of a lifting wing");
+        QVERIFY2(t6.CL.at(i)>t2.CL.at(i),  "more thrust, more lift");
+        QVERIFY(t6.maxVRatio.at(i)>t2.maxVRatio.at(i));
+        QVERIFY(t2.maxVRatio.at(i)>1.0);
+        // without swirl and with a propeller on the plane of symmetry, no rolling moment
+        QVERIFY2(std::abs(t6.Cl.at(i)-off.Cl.at(i))<1.e-6, qPrintable(QString("Cl roll %1 with, %2 without the propeller").arg(t6.Cl.at(i)).arg(off.Cl.at(i))));
+    }
+}
+
+
+void TestFlow5Lib::propTwinCounterRotatingHaveNoRoll()
+{
+    // mirror images: the left propeller turns the other way; the flow is symmetric
+    ViscExtOptions twin;
+    twin.m_bPropSlipstream = true;
+    twin.m_Props = {nosePropeller(4.0, 0.2, 0.35, 1), nosePropeller(4.0, 0.2, -0.35, -1)};
+    PropRun const counter = runWithProps(twin);
+    globals::deleteObjects();
+    twin.m_Props = {nosePropeller(4.0, 0.2, 0.35, 1), nosePropeller(4.0, 0.2, -0.35, 1)};
+    PropRun const same = runWithProps(twin);
+
+    for(int i=0; i<int(counter.Cl.size()); i++)
+    {
+        double const scale = std::abs(same.Cl.at(i));
+        QVERIFY2(scale>1.e-5, "co-rotating propellers must roll the plane");
+        QVERIFY2(std::abs(counter.Cl.at(i))<1.e-6*std::max(1.0, scale*1.e3), "counter-rotating mirror propellers: no rolling moment");
+        QVERIFY(std::abs(counter.Cn.at(i))<1.e-6);
+    }
+}
+
+
+void TestFlow5Lib::propFixedLiftPolarConverges()
+{
+    // T2: the balance speed depends on the slipstream, which depends on the speed
+    ViscExtOptions on;
+    on.m_bPropSlipstream = true;
+    on.m_Props = {nosePropeller(3.0, 0.1)};
+    PropRun const r = runWithProps(on, xfl::T2POLAR);
+    globals::deleteObjects();
+    PropRun const off = runWithProps(ViscExtOptions(), xfl::T2POLAR);
+    QCOMPARE(int(r.CL.size()), int(off.CL.size()));
+    for(int i=0; i<int(r.CL.size()); i++)
+    {
+        QVERIFY(std::isfinite(r.CL.at(i)));
+        if(ALPHAS_DEG.at(i)>0.0) QVERIFY(r.CL.at(i)>off.CL.at(i));
+    }
+}
+
+
 #include "tst_flow5lib.moc"

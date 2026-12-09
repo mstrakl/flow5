@@ -150,6 +150,15 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         void storePOpp(PlaneOpp *pPOpp);
         bool applyBodyBL(Fuse const *pFuse, double alpha, double QInf, double const *Cp3Vtx, Vector3d &ForceFuse);
 
+        // item 8: propeller slipstream, in planetask_prop.cpp
+        bool propSlipstreamSupported(std::string &why) const;
+        Vector3d propFieldPoint(int iPanel) const;
+        void makePropFields(double alpha, double beta, double QInf);
+        bool solvePropSlipstream(double alpha, double beta, double mass);
+        void addPropToCpInputs(std::vector<Vector3d> &VInf, std::vector<Vector3d> &VLocal) const;
+        void correctPropCp(double alpha, double beta, std::vector<double> &Cp) const;
+        void addPropForces(double QInf, Vector3d const &CoG, Vector3d &Force, Vector3d &Moment) const;
+
     private:
 
         Plane *m_pPlane;
@@ -192,6 +201,13 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         BodyBLResult m_BodyBL;            /**< body boundary layer result of the point being computed (item 9); copied to the PlaneOpp */
 
         ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from s_ViscExt at construction so that a run is not affected by later changes of the static */
+
+        // item 8: propeller slipstream; empty unless the option is on and applicable
+        bool m_bPropActive{false};                     /**< true if the slipstream is applied in this run */
+        std::vector<propslip::DiskState> m_PropDisks;  /**< the disks at the current operating point */
+        std::vector<Vector3d> m_PropW;                 /**< per panel: propeller induced velocity / V_inf at the collocation point, body axes */
+        std::vector<double> m_PropDHq;                 /**< per panel: total pressure jump of the slipstream / q_inf */
+        std::vector<Vector3d> m_PropVLocal;            /**< perturbation surface velocities of the slipstream's doublets at unit speed, panel local axes, layout of combineLocalVelocities() */
 
     private:
         static bool s_bViscInitTwist;

@@ -80,17 +80,18 @@ bool ViscExtOptions::anyActive() const
         || m_bTailWake || m_bTailWakeApply
         || m_bStallDiagnostics
         || m_NcritBand!=NcritBandOff
-        || m_bBodyBL;
+        || m_bBodyBL
+        || propActive();
 }
 
 
 std::string ViscExtOptions::toString() const
 {
     return std::format("sweep={:d},decamber={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},bodybl_xtr={},"
-                       "ncrit_band={},tu={}",
+                       "ncrit_band={},tu={},prop={:d},prop_forces={:d}",
                        int(m_bSweepCorrection), m_DecamberMode, int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
                        int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL), m_BodyBLXtr,
-                       m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct);
+                       m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct, int(m_bPropSlipstream), int(m_bPropForces));
 }
 
 
@@ -136,6 +137,8 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
             allowed = "a number from 0 to 1 (0 = Michel's criterion, else the forced transition x/L)";
             bOk = parseDouble(value, opts.m_BodyBLXtr) && opts.m_BodyBLXtr>=0.0 && opts.m_BodyBLXtr<=1.0;
         }
+        else if(key=="prop")           bOk = parseBool(value, opts.m_bPropSlipstream);
+        else if(key=="prop_forces")    bOk = parseBool(value, opts.m_bPropForces);
         else if(key=="lesp_crit")
         {
             allowed = "a finite number > 0";
@@ -160,7 +163,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else
         {
             error = "viscous extensions: unknown key \"" + key + "\"; "
-                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, bodybl_xtr, ncrit_band, tu";
+                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, bodybl_xtr, ncrit_band, tu, prop, prop_forces";
             return false;
         }
 
@@ -186,6 +189,8 @@ void StripExt::resize(int n)
     m_LESP.assign(n, 0.0);
     m_ClMargin.assign(n, 0.0);
     m_EtaT.assign(n, 0.0);
+    m_VRatio.assign(n, 1.0);
+    m_VSlip.assign(n, Vector3d());
     m_Flags.assign(n, 0);
     m_PanelForce.assign(n, Vector3d());
     m_PanelMoment.assign(n, Vector3d());
@@ -202,6 +207,8 @@ void StripExt::clear()
     m_LESP.clear();
     m_ClMargin.clear();
     m_EtaT.clear();
+    m_VRatio.clear();
+    m_VSlip.clear();
     m_Flags.clear();
     m_PanelForce.clear();
     m_PanelMoment.clear();

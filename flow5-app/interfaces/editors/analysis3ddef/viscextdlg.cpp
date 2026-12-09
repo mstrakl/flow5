@@ -28,15 +28,22 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 #include "viscextdlg.h"
 
 #include <api/llttask.h>
 #include <api/ncritband.h>
 #include <api/planetask.h>
+#include <api/propjson.h>
 
 namespace
 {
@@ -47,6 +54,11 @@ namespace
     constexpr double TU_MAX_PCT = 10.0;      /**< upper bound of the Tu field, percent; the band is clamped well before */
     constexpr int    TU_DECIMALS = 3;
     constexpr int    BODY_XTR_DECIMALS = 3;      /**< decimals of the forced body transition x/L field */
+
+    // item 8: columns of the propeller table; SI units, body axes (x aft, y right, z up)
+    enum PropColumn {PropName=0, PropHubX, PropHubY, PropHubZ, PropAxisX, PropAxisY, PropAxisZ, PropD, PropHubD, PropRot,
+                     PropT, PropQ, PropCT, PropCP, PropRpm, PropNColumns};
+    constexpr int PROP_TABLE_MIN_HEIGHT = 120; /**< pixels */
 }
 
 
@@ -172,6 +184,47 @@ void ViscExtDlg::setupLayout()
             pDiagBox->setLayout(pLayout);
         }
 
+        // item 8
+        QGroupBox *pPropBox = new QGroupBox(tr("Propeller slipstream"));
+        {
+            QVBoxLayout *pLayout = new QVBoxLayout;
+            m_pchProp = new QCheckBox(tr("Add the slipstream of the propellers to the onset flow (actuator disks)"));
+            m_pchProp->setToolTip(tr("<p>Momentum theory actuator disk with a contracting slipstream tube and swirl; the induced "
+                                     "velocity is added to the onset flow of the panel analysis, and the strips in the slipstream "
+                                     "use their local speed in the Kutta-Joukowski force and the viscous lookups.</p>"
+                                     "<p>T1 to T5 polars, quad and uniform-triangle panel methods only; ignored, with a message "
+                                     "in the analysis log, otherwise.</p>") + offNote);
+            m_pchPropForces = new QCheckBox(tr("Add the propellers' thrust and torque reaction to the plane forces"));
+            m_pchPropForces->setToolTip(tr("<p>If unchecked, the thrust and torque are only listed in the analysis log.</p>"));
+            m_ptwProps = new QTableWidget(0, PropNColumns);
+            m_ptwProps->setHorizontalHeaderLabels({tr("Name"), tr("Hub x (m)"), tr("Hub y (m)"), tr("Hub z (m)"),
+                                                   tr("Axis x"), tr("Axis y"), tr("Axis z"), tr("D (m)"), tr("Hub D (m)"),
+                                                   tr("Rotation"), tr("T (N)"), tr("Q (N.m)"), tr("CT"), tr("CP"), tr("rpm")});
+            m_ptwProps->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+            m_ptwProps->setMinimumHeight(PROP_TABLE_MIN_HEIGHT);
+            m_ptwProps->setToolTip(tr("<p>Body axes: x aft, y to the right wing, z up; the axis is the direction of the thrust, "
+                                      "(-1, 0, 0) for a tractor. Rotation: +1 right-handed about the thrust axis, -1 left-handed.</p>"
+                                      "<p>Give either T and Q, or CT, CP and rpm (T = CT rho n^2 D^4, P = CP rho n^3 D^5, n = rpm/60); "
+                                      "the columns of the other mode stay empty.</p>"
+                                      "<p>The propellers are application settings; they are not stored in the project.</p>"));
+            QHBoxLayout *pButtonLayout = new QHBoxLayout;
+            {
+                QPushButton *ppbAdd = new QPushButton(tr("Add propeller"));
+                QPushButton *ppbRemove = new QPushButton(tr("Remove selected"));
+                connect(ppbAdd,    SIGNAL(clicked()), this, SLOT(onAddProp()));
+                connect(ppbRemove, SIGNAL(clicked()), this, SLOT(onRemoveProp()));
+                pButtonLayout->addWidget(ppbAdd);
+                pButtonLayout->addWidget(ppbRemove);
+                pButtonLayout->addStretch();
+            }
+            connect(m_pchProp, SIGNAL(clicked(bool)), this, SLOT(onEnableControls()));
+            pLayout->addWidget(m_pchProp);
+            pLayout->addWidget(m_pchPropForces);
+            pLayout->addWidget(m_ptwProps);
+            pLayout->addLayout(pButtonLayout);
+            pPropBox->setLayout(pLayout);
+        }
+
         // item 9
         QGroupBox *pBodyBox = new QGroupBox(tr("Body boundary layer"));
         {
@@ -207,6 +260,7 @@ void ViscExtDlg::setupLayout()
         pMainLayout->addWidget(pBLBox);
         pMainLayout->addWidget(pTailBox);
         pMainLayout->addWidget(pDiagBox);
+        pMainLayout->addWidget(pPropBox);
         pMainLayout->addWidget(pBodyBox);
         pMainLayout->addStretch();
         pMainLayout->addWidget(m_pButtonBox);
@@ -235,6 +289,10 @@ ViscExtOptions ViscExtDlg::options() const
     opts.m_NcritBand         = m_pchNcritBand->isChecked() ? ViscExtOptions::NcritBandDLR : ViscExtOptions::NcritBandOff;
     opts.m_Tu_pct            = m_pdsbTu->value();
     opts.m_BodyBLXtr         = m_pdsbBodyXtr->value();
+    opts.m_bPropSlipstream   = m_pchProp->isChecked();
+    opts.m_bPropForces       = m_pchPropForces->isChecked();
+    QString err;
+    if(!readProps(opts.m_Props, err)) opts.m_Props.clear(); // accept() refuses an invalid table
     return opts;
 }
 
@@ -250,6 +308,9 @@ void ViscExtDlg::setOptions(ViscExtOptions const &opts)
     m_pdsbLESPCrit->setValue(opts.m_LESPCrit);
     m_pchBodyBL->setChecked(opts.m_bBodyBL);
     m_pchNcritBand->setChecked(opts.m_NcritBand!=ViscExtOptions::NcritBandOff);
+    m_pchProp->setChecked(opts.m_bPropSlipstream);
+    m_pchPropForces->setChecked(opts.m_bPropForces);
+    fillPropTable(opts.m_Props);
     m_pdsbTu->setValue(opts.m_Tu_pct);  // updates the preset and the band through onTuValue()
     onTuValue();
     m_pdsbBodyXtr->setValue(opts.m_BodyBLXtr);
@@ -264,6 +325,113 @@ void ViscExtDlg::onEnableControls()
     m_pcbTuPreset->setEnabled(m_pchNcritBand->isChecked());
     m_pdsbTu->setEnabled(m_pchNcritBand->isChecked());
     m_pdsbBodyXtr->setEnabled(m_pchBodyBL->isChecked());
+    m_pchPropForces->setEnabled(m_pchProp->isChecked());
+    m_ptwProps->setEnabled(m_pchProp->isChecked());
+}
+
+
+void ViscExtDlg::fillPropTable(std::vector<PropDef> const &props)
+{
+    m_ptwProps->setRowCount(int(props.size()));
+    for(int row=0; row<int(props.size()); row++)
+    {
+        PropDef const &p = props.at(row);
+        auto set = [this, row](int col, QString const &text) {m_ptwProps->setItem(row, col, new QTableWidgetItem(text));};
+        auto num = [](double v) {return QString::number(v, 'g', 10);};
+        set(PropName, QString::fromStdString(p.m_Name));
+        set(PropHubX, num(p.m_Hub.x));   set(PropHubY, num(p.m_Hub.y));   set(PropHubZ, num(p.m_Hub.z));
+        set(PropAxisX, num(p.m_Axis.x)); set(PropAxisY, num(p.m_Axis.y)); set(PropAxisZ, num(p.m_Axis.z));
+        set(PropD, num(p.m_Diameter_m));
+        set(PropHubD, num(p.m_HubDiameter_m));
+        set(PropRot, QString::number(p.m_Rotation));
+        bool const bTQ = p.m_Mode==PropDef::ThrustTorque;
+        set(PropT,   bTQ ? num(p.m_Thrust_N)  : QString());
+        set(PropQ,   bTQ ? num(p.m_Torque_Nm) : QString());
+        set(PropCT,  bTQ ? QString() : num(p.m_CT));
+        set(PropCP,  bTQ ? QString() : num(p.m_CP));
+        set(PropRpm, bTQ ? QString() : num(p.m_rpm));
+    }
+}
+
+
+bool ViscExtDlg::readProps(std::vector<PropDef> &props, QString &error) const
+{
+    props.clear();
+    error.clear();
+    for(int row=0; row<m_ptwProps->rowCount(); row++)
+    {
+        auto text = [this, row](int col) {QTableWidgetItem const *pItem = m_ptwProps->item(row, col); return pItem ? pItem->text().trimmed() : QString();};
+        auto number = [&](int col, double &value) -> bool
+        {
+            bool bOk = false;
+            value = text(col).toDouble(&bOk);
+            if(!bOk || !std::isfinite(value))
+            {
+                error = tr("Propeller row %1, column \"%2\": \"%3\" is not a number")
+                            .arg(row+1).arg(m_ptwProps->horizontalHeaderItem(col)->text(), text(col));
+                return false;
+            }
+            return true;
+        };
+
+        PropDef p;
+        p.m_Name = text(PropName).toStdString();
+        double rot = 1.0;
+        if(!number(PropHubX, p.m_Hub.x) || !number(PropHubY, p.m_Hub.y) || !number(PropHubZ, p.m_Hub.z)) return false;
+        if(!number(PropAxisX, p.m_Axis.x) || !number(PropAxisY, p.m_Axis.y) || !number(PropAxisZ, p.m_Axis.z)) return false;
+        if(!number(PropD, p.m_Diameter_m) || !number(PropHubD, p.m_HubDiameter_m) || !number(PropRot, rot)) return false;
+        if(rot!=1.0 && rot!=-1.0)
+        {
+            error = tr("Propeller row %1: rotation %2; expected 1 or -1").arg(row+1).arg(rot);
+            return false;
+        }
+        p.m_Rotation = rot<0.0 ? -1 : 1;
+        bool const bCoefs = !text(PropCT).isEmpty() || !text(PropCP).isEmpty() || !text(PropRpm).isEmpty();
+        if(bCoefs)
+        {
+            p.m_Mode = PropDef::Coefficients;
+            if(!number(PropCT, p.m_CT) || !number(PropCP, p.m_CP) || !number(PropRpm, p.m_rpm)) return false;
+        }
+        else
+        {
+            p.m_Mode = PropDef::ThrustTorque;
+            if(!number(PropT, p.m_Thrust_N)) return false;
+            if(!text(PropQ).isEmpty() && !number(PropQ, p.m_Torque_Nm)) return false;
+        }
+        std::string err;
+        if(!p.check(err))
+        {
+            error = tr("Propeller row %1: %2").arg(row+1).arg(QString::fromStdString(err));
+            return false;
+        }
+        props.push_back(p);
+    }
+    return true;
+}
+
+
+void ViscExtDlg::onAddProp()
+{
+    std::vector<PropDef> props;
+    QString err;
+    if(!readProps(props, err))
+    {
+        QMessageBox::warning(this, tr("Propellers"), err);
+        return;
+    }
+    // a tractor on the x axis, illustrative values to be edited
+    PropDef p;
+    p.m_Name = QString("prop %1").arg(m_ptwProps->rowCount()+1).toStdString();
+    p.m_Diameter_m = 0.25;
+    props.push_back(p);
+    fillPropTable(props);
+}
+
+
+void ViscExtDlg::onRemoveProp()
+{
+    int const row = m_ptwProps->currentRow();
+    if(row>=0) m_ptwProps->removeRow(row);
 }
 
 
@@ -314,6 +482,18 @@ void ViscExtDlg::onButton(QAbstractButton *pButton)
 
 void ViscExtDlg::accept()
 {
+    std::vector<PropDef> props;
+    QString err;
+    if(!readProps(props, err))
+    {
+        QMessageBox::warning(this, tr("Propellers"), err);
+        return;
+    }
+    if(m_pchProp->isChecked() && props.empty())
+    {
+        QMessageBox::warning(this, tr("Propellers"), tr("The propeller slipstream is on but no propeller is defined."));
+        return;
+    }
     applyOptions(options());
     QDialog::accept();
 }
@@ -348,6 +528,16 @@ void ViscExtDlg::loadSettings(QSettings &settings)
             qWarning() << "Viscous extension settings ignored, all extensions are off:" << QString::fromStdString(err);
             applyOptions(ViscExtOptions());
         }
+
+        // item 8: the propellers, as JSON text
+        QString const props = settings.value("Propellers", QString()).toString();
+        if(!props.isEmpty())
+        {
+            ViscExtOptions withProps = currentOptions();
+            QString perr;
+            if(propjson::fromJson(props.toUtf8(), withProps.m_Props, perr)) applyOptions(withProps);
+            else qWarning() << "Propeller settings ignored:" << perr;
+        }
     }
     settings.endGroup();
 }
@@ -358,6 +548,7 @@ void ViscExtDlg::saveSettings(QSettings &settings)
     settings.beginGroup("ViscExtDlg");
     {
         settings.setValue("Options", QString::fromStdString(currentOptions().toString()));
+        settings.setValue("Propellers", QString::fromUtf8(propjson::toJson(currentOptions().m_Props)));
     }
     settings.endGroup();
 }

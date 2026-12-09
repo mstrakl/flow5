@@ -34,6 +34,7 @@ class QComboBox;
 class QDialogButtonBox;
 class QDoubleSpinBox;
 class QLabel;
+class QTableWidget;
 
 
 /**
@@ -73,9 +74,15 @@ class ViscExtDlg : public QDialog
         void onEnableControls();
         void onTuPreset();
         void onTuValue();
+        void onAddProp();
+        void onRemoveProp();
 
     private:
         void setupLayout();
+
+        /** item 8: the propellers of the table; false with a message naming the row and the column if a cell is invalid */
+        bool readProps(std::vector<PropDef> &props, QString &error) const;
+        void fillPropTable(std::vector<PropDef> const &props);
 
     private:
         QCheckBox *m_pchSweep;
@@ -90,6 +97,8 @@ class ViscExtDlg : public QDialog
         QDoubleSpinBox *m_pdsbTu;
         QLabel *m_plabBand;
         QDoubleSpinBox *m_pdsbBodyXtr;
+        QCheckBox *m_pchProp, *m_pchPropForces;
+        QTableWidget *m_ptwProps;
 
         QDialogButtonBox *m_pButtonBox;
 };

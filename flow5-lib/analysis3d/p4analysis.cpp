@@ -446,7 +446,7 @@ void P4Analysis::makeRHSBlock(int iBlock, double *RHS, std::vector<Vector3d> con
             {
                 // Define the source strength on panel pp
 
-                sigma = sourceStrength(normals ? normals[k4] : p4k.normal(), VPanel);
+                sigma = sourceStrength(normals ? normals[k4] : p4k.normal(), m_bLocalSourceField ? VField.at(k4) : VPanel);
 
                 // Add to RHS the source influence of panel k4 on panel i4
 
@@ -1397,6 +1397,8 @@ void P4Analysis::inducedForce(int nPanels, double QInf, double alpha, double bet
                 SpanResFF.m_Gamma[m] = GammaStrip;
 
                 stripforce  = VInf * vortex;
+                // propeller slipstream: Kutta-Joukowski with the local onset velocity; m_VSlip is empty unless the option is on
+                if(m<int(SpanResFF.m_Ext.m_VSlip.size())) stripforce += (SpanResFF.m_Ext.m_VSlip.at(m)*QInf) * vortex;
                 stripforce *= GammaStrip * m_pPolar3d->density();     // N
                 stripforce *= 1.0/ qDyn;     // N/q
 

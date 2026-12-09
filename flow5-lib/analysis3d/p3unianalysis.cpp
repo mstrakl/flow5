@@ -612,7 +612,7 @@ void P3UniAnalysis::makeRHSBlock(int iBlock, double *RHS, std::vector<Vector3d> 
             }
             else
             {
-                double sigma = sourceStrength(p3k.normal(), VPanel);
+                double sigma = sourceStrength(p3k.normal(), m_bLocalSourceField ? VField.at(k3) : VPanel);
 
                 if(m_pPolar3d->bNeumann() || p3i.isMidPanel())
                 {

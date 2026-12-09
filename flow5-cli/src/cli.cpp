@@ -53,7 +53,7 @@ namespace
              "write the definition of a plane polar (the analysis, not its results) to a polar XML file (SI units)"},
             {"polar put", "polar put <project.fl5> <file.xml> --save <out.fl5> [--plane <name>] [--name <polar name>] [--replace] [--force]",
              "add a plane polar definition to a copy of the project (plane: --plane, else the one named in the XML); --replace replaces a polar of the same name and deletes its operating points"},
-            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--log <file>] [--threads N] [--force]",
+            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--props <file.json>] [--log <file>] [--threads N] [--force]",
              "run a plane polar (T1 to T7, panel/VLM methods) at the given values on a copy of the project, as the GUI does; "
              "values: T1 and T2 and T3 alpha (deg), T4 speed (m/s), T5 beta (deg), T6 and T7 control parameter (dimensionless: T6 interpolates the polar's ranges from min (0) to max (1), T7 scales the flap settings); "
              "the JSON key 'variable' names it; --range includes the end value, --values are merged and sorted, a value already in the polar replaces that operating point; "
@@ -61,6 +61,9 @@ namespace
              "--strip-csv writes one row per (point, wing, strip) with the span distribution and the viscous extension columns; "
              "--bl-csv writes the boundary layers captured with --ext bl=1 (XFoil on-the-fly polars only), one row per (point, wing, strip, side, station); "
              "--ext sets the opt-in viscous extensions (keys sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, bodybl, ncrit_band=off|dlr, tu=<percent>|tunnel|calm|thermal|propwash; ncrit_band=dlr also runs the polar at the low and high Ncrit of Tu, stored as the polars \"<polar> Ncrit=<x>\", with a \"band\" per point and CL_lo..Cm_hi CSV columns; all off by default = upstream results; see meta/doc/viscous_extensions.md); "
+             "--props <file.json> turns on the propeller slipstream (actuator disks, T1 to T5 polars with the quad or uniform-triangle panel methods) "
+             "with the propellers of the file ({\"propellers\": [{\"hub_m\": [x,y,z], \"axis\": [-1,0,0], \"diameter_m\": D, \"hub_diameter_m\": d, \"rotation\": 1, \"thrust_N\": T, \"torque_Nm\": Q}]} or \"CT\", \"CP\", \"rpm\"; body axes x aft, y right, z up); "
+             "thrust and torque are reported per point under 'propellers' and added to the forces only with --ext prop_forces=1; "
              "exit 1 if not every value gave a stored point (the points that did are saved)"},
             {"modes", "modes <project.fl5> --plane <plane name> --polar <polar name> [--ctrl <value> | --all] [--csv <file.csv>] [--force]",
              "eigenvalues, modes (short period, phugoid, Dutch roll, roll, spiral as flow5 identifies them), eigenvectors, state matrices and stability derivatives of the stored T7 operating points "

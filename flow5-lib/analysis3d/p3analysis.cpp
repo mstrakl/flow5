@@ -745,6 +745,8 @@ void P3Analysis::inducedForce(int nPanel3, double QInf, double alpha, double bet
 
             Vector3d vtx = p3.trailingVortex();
             StripForce = VInf * vtx;
+            // propeller slipstream: Kutta-Joukowski with the local onset velocity; m_VSlip is empty unless the option is on
+            if(m<int(SpanResFF.m_Ext.m_VSlip.size())) StripForce += (SpanResFF.m_Ext.m_VSlip.at(m)*QInf) * vtx;
             StripForce *= gMid * m_pPolar3d->density();     // N
             StripForce *=  1.0/q;      // N/q
 

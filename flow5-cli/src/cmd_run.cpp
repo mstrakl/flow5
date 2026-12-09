@@ -66,6 +66,9 @@
 #include <api/vector3d.h>
 #include <api/stalldiag.h>
 #include <api/viscext.h>
+#include <api/propjson.h>
+#include <api/propslipstream.h>
+#include <api/objects_global.h>
 #include <api/tailwake.h>
 #include <numeric>
 #include <api/wingxfl.h>
@@ -477,7 +480,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     ParsedArgs parsed;
-    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv"}, {"--force"}, parsed);
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv", "--props"}, {"--force"}, parsed);
     if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
     if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
     if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
@@ -498,6 +501,16 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         std::string exterr;
         if(!viscExt.fromKeyValues(parsed.options.value("--ext").toStdString(), exterr)) err = "--ext: " + QString::fromStdString(exterr);
     }
+    // propeller slipstream: the propellers are defined in a JSON file; --props turns the slipstream on
+    if(err.isEmpty() && parsed.options.contains("--props"))
+    {
+        QString properr;
+        if(!propjson::readFile(parsed.options.value("--props"), viscExt.m_Props, properr)) err = "--props: " + properr;
+        else if(viscExt.m_Props.empty()) err = "--props: the file defines no propeller";
+        else viscExt.m_bPropSlipstream = true;
+    }
+    if(err.isEmpty() && viscExt.m_Props.empty() && (viscExt.m_bPropSlipstream || viscExt.m_bPropForces))
+        err = "--ext prop=1 or prop_forces=1 needs the propellers: give --props <file.json>";
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     QStringList merged;
@@ -703,6 +716,29 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             }
             o["stall_diagnostics"] = sd;
         }
+        if(viscExt.propActive())
+        {
+            // the disks at this point (thrust and torque are reported separately; added to the forces only with prop_forces=1)
+            std::vector<propslip::DiskState> disks;
+            std::string diskerr;
+            QJsonArray props;
+            Vector3d const VInf = objects::windDirection(pOpp->alpha(), pOpp->beta())*pOpp->QInf();
+            if(propslip::makeDiskStates(viscExt.m_Props, VInf, pPolar->density(), disks, diskerr))
+            {
+                for(size_t ip=0; ip<disks.size(); ip++)
+                {
+                    QJsonObject p;
+                    p["name"] = QString::fromStdString(viscExt.m_Props.at(ip).m_Name);
+                    p["thrust_N"] = ctx.num(disks.at(ip).m_T, "propeller thrust");
+                    p["torque_Nm"] = ctx.num(disks.at(ip).m_Q, "propeller torque");
+                    p["v_axial_ms"] = ctx.num(disks.at(ip).m_Vax, "propeller axial speed");
+                    p["induction_a"] = ctx.num(disks.at(ip).m_a, "propeller induction");
+                    props.append(p);
+                }
+            }
+            else ctx.warnings.append(QString("%1=%2: %3").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10).arg(QString::fromStdString(diskerr)));
+            o["propellers"] = props;
+        }
         bool bOut = pOpp->isOut();
         o["outside_foil_polar_range"] = bOut;
         if(bOut)
@@ -794,6 +830,15 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     r.json["variable"] = variable;
     r.json["viscous"] = pPolar->isViscous();
     if(viscExt.anyActive()) r.json["ext"] = QString::fromStdString(viscExt.toString());
+    if(viscExt.propActive())
+    {
+        QJsonObject p;
+        p["file"] = QFileInfo(parsed.options.value("--props")).absoluteFilePath();
+        p["count"] = int(viscExt.m_Props.size());
+        p["forces_included"] = viscExt.m_bPropForces;
+        p["model"] = "actuator disk, momentum theory, uniform loading, slipstream tube with free-vortex swirl; see meta/doc/viscous_extensions.md section 8";
+        r.json["propellers"] = p;
+    }
     if(bBand)
     {
         QJsonObject b;

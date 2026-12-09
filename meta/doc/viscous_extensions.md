@@ -25,6 +25,8 @@ The options are application settings, not part of the analysis definition.
 | `bodybl` | bool | 0 | 9 Body BL |
 | `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band |
 | `tu` | number in percent > 0, or `tunnel`, `calm`, `thermal`, `propwash` | 0.1 (`calm`) | 3 Ncrit/Tu band |
+| `prop` | bool; needs propellers (CLI `--props <file.json>`, which also sets it) | 0 | 8 Propeller slipstream |
+| `prop_forces` | bool | 0 | 8 Propeller slipstream, add thrust and torque to the forces |
 | `bodybl_xtr` | number 0 to 1 | 0 | 9 Body BL: forced transition x/L, 0 = Michel's criterion |
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
@@ -44,12 +46,12 @@ bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 
   *LESP*, *Tail dyn. pressure ratio eta_t*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)*; the curves are empty when no extension computed them.
 - CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
   variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
-  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `flags`.
+  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `v_ratio` (item 8), `flags`.
 - GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*, *2D dCl/dalpha (1/deg)*,
   *LESP*, *Tail dyn. pressure ratio eta_t*; the curves are empty when no extension computed them.
 - CLI: `run-polar ... --strip-csv <file.csv>` writes one row per (operating point, wing, strip) with the polar's
   variable, wing name, strip index, `y_m`, `chord_m`, `Re`, `Cl`, `ICd`, `PCd`, `XTrTop`, `XTrBot` (fractions of the
-  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `eta_t`, `flags`,
+  chord), `VTwist_deg`, `converged`, then `sweep_deg`, `re_normal`, `dclda2d` (1/deg), `lesp`, `cl_margin`, `eta_t`, `v_ratio`, `flags`,
   then the BL columns of item 4.
   The extension columns are empty cells when not computed. `converged` is `SpanDistribs::m_bConverged` as upstream
   sets it: meaningful for on-the-fly XFoil polars only; with interpolated foil polars it stays 0 for every strip.
@@ -407,7 +409,143 @@ analytic 0.00449 rad), of the slope and Clmax on a synthetic polar mesh, and of 
 
 ## 8 Propeller slipstream
 
-Planned.
+Adds the slipstream of one or more propellers (actuator disks) to the onset flow of the panel analysis and re-solves the
+potential problem with it, so that the wing loading, the strip forces, the pressure moments and the viscous strip lookups see
+the faster and swirling flow behind the propellers. The propellers' own thrust and torque are reported separately and are
+added to the plane's forces only on request.
+Implementation: `flow5-lib/api/propslipstream.h`, `flow5-lib/analysis3d/propslipstream.cpp` (model),
+`flow5-lib/analysis3d/planetask_prop.cpp` (coupling), `flow5-io-lib/io/propjson.cpp` (JSON).
+
+| Key | Effect |
+|---|---|
+| `prop=1` | adds the slipstream of the propellers (needs propellers: `--props` in the CLI, the table in the GUI) |
+| `prop_forces=1` | also adds the thrust and the torque reaction of the propellers to the plane's forces and moments |
+
+**Propellers are not stored in the project** (no .fl5 change). They are defined
+- CLI: `run-polar ... --props <file.json>`; `--props` turns the slipstream on. `--ext prop=1` or `prop_forces=1` without
+  `--props` is refused (exit 2), as is any error in the file (exit 2, message naming the file, the propeller and the key).
+- GUI: *Viscous extensions...* dialog, group "Propeller slipstream": check box, `prop_forces` check box, one table row per
+  propeller. Saved in the application settings (`ViscExtDlg/Propellers`, the JSON text below).
+
+JSON (SI units, body axes of the plane as used by flow5: **x aft** from the nose to the tail, y to the right wing, z up;
+the free stream at alpha = beta = 0 is +x):
+
+```json
+{"propellers": [
+  {"name": "nose", "hub_m": [-0.05, 0.0, 0.0], "axis": [-1, 0, 0], "diameter_m": 0.25, "hub_diameter_m": 0.03,
+   "rotation": 1, "thrust_N": 8.0, "torque_Nm": 0.4},
+  {"name": "wing", "hub_m": [0.0, 0.5, 0.0], "diameter_m": 0.2, "CT": 0.1, "CP": 0.05, "rpm": 8000}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `hub_m` | hub centre, m |
+| `axis` | direction of the **thrust**, default `[-1, 0, 0]` = tractor or pusher in forward flight (the air goes through the disk towards +x) |
+| `diameter_m`, `hub_diameter_m` | D > 0, 0 <= d < D; no swirl inside the hub radius |
+| `rotation` | +1: right-handed rotation about the thrust axis (seen from behind a tractor with axis -x: clockwise), -1 left-handed |
+| `thrust_N`, `torque_Nm` | thrust T and shaft torque Q >= 0; or |
+| `CT`, `CP`, `rpm` | T = CT rho n^2 D^4, P = CP rho n^3 D^5 = 2 pi n Q, n = rpm/60 (propeller convention, e.g. UIUC data) |
+
+### Model
+
+1. **Actuator disk, momentum theory** (Glauert; McCormick, *Aerodynamics, Aeronautics and Flight Mechanics*, 2nd ed. 1995, sec. 6.2).
+   V = free stream component through the disk, V = -V_inf . axis (> 0.1 m/s, else the point is skipped with a message: no static thrust).
+   A = pi D^2/4. T = 2 rho A V^2 a (1 + a)  =>  a = (sqrt(1 + 2T/(rho A V^2)) - 1)/2. Far slipstream: V (1 + 2a).
+   Thrust below the momentum limit -rho A V^2/2 (windmilling brake state) is refused. Loading: **uniform** over the disk
+   (a Conway or Prandtl-like radial distribution is not implemented).
+2. **Slipstream tube** (straight, along -axis; semi-infinite vortex cylinder of a uniformly loaded disk, McCormick 1995 sec. 6.2;
+   Veldhuis, *Propeller wing aerodynamic interference*, PhD thesis TU Delft 2005, sec. 3.3). With s the distance downstream of the disk:
+   - axial velocity, uniform over the section: u(s) = a V (1 + s/sqrt(s^2 + R^2)); u(-inf) = 0, u(0) = aV, u(+inf) = 2aV;
+   - tube radius from mass conservation: R_s(s)^2 (V + u(s)) = R^2 V (1 + a);
+   - radial velocity from continuity with a uniform u: v_r = -(r/2) du/ds = -(r/2) a V R^2/(s^2 + R^2)^(3/2) (contraction);
+   - swirl behind the disk (s > 0): free vortex r v_theta = K, constant along the streamlines (angular momentum conserved),
+     K from the angular momentum flux through the annulus: Q = rho V(1+a) K pi (R^2 - R_h^2) (McCormick 1995 sec. 6.3);
+     sense: the air turns with the propeller, v_theta along rotation (axis x e_r). No swirl inside the contracted hub radius.
+   - total pressure jump behind the disk: dH = T/A.
+   - **outside the tube nothing** (tube model: the axial velocity jumps at the tube boundary, which is the vortex sheet of the
+     cylinder; the potential flow induced by the disk outside the tube is neglected). Several propellers: superposition.
+3. **Coupling to the panel solve** (`PlaneTask::solvePropSlipstream`). For each operating point the induced velocity w_i = v_prop/V_inf is
+   evaluated at the collocation point of every panel. A second right-hand side with the onset field w alone, -w_i.n_i, and the
+   sources of the thick panels sigma_k = -w_k.n_k/(4 pi) (`PanelAnalysis::m_bLocalSourceField`; upstream's `makeRHS` takes the source of
+   every panel from the row's velocity, exact only for uniform fields), is back-substituted with the LU factors of the upstream
+   matrix and added to the unit-speed solution: mu = mu(V_inf) + mu(w). The free stream solution is unchanged (bit for bit) and with
+   T = Q = 0 the result equals that without propeller (test, 1e-12; in fact identical).
+   T2/T3 polars: the slipstream depends on the speed and the speed on the lift: fixed point iteration on the balance speed
+   (relative tolerance 1e-7, at most 50 iterations, else the point is skipped with a message), then a last solve at the converged speed.
+4. **Forces** (what is and is not included):
+   - Far field force (CL, CDi, strip Cl, strip force): Kutta-Joukowski with the **local** onset velocity at the strip's quarter
+     chord point, F = rho Gamma (V_inf + v_prop) x l (`StripExt::m_VSlip`). Its component along the free stream from the swirl
+     (lift tilted forward on the up-going blade side) appears in CDi as a negative contribution (swirl recovery).
+     The Trefftz-plane induced drag is upstream's (wake panels with V_inf; the interaction of the slipstream with the wake is not modelled).
+   - Panel pressures (Cm, Cl roll, Cn, fuselage forces, strip pressure moments): Cp = (p - p_inf)/q_inf = 1 + dH/q_inf - |V_surface|^2/V_inf^2
+     with V_surface = V_inf + w + the doublet perturbation of both solutions. For thin surfaces only the difference across the
+     surface counts and dH cancels.
+   - Viscous strip lookups (interpolated polar mesh): Re_local = Re VRatio, Cl_local = Cl/VRatio^2 (Cl and the alpha of the lookup),
+     and the strip profile drag referred to q_inf, Cd = Cd_local VRatio^2. VRatio = |V_inf + v_prop|/V_inf at the strip's c/4.
+     XFoil on the fly: **not** coupled (logged), the strips use the free stream Re.
+   - Prop wash turbulence: not coupled. With item 3 (`ncrit_band`), `tu=propwash` (2 %) may be chosen by hand for planes
+     where most of the lift is in the slipstream.
+5. **Per-strip output**: `StripExt::m_VRatio` (1 outside the slipstream): span graph variable *Slipstream speed ratio V/Vinf*,
+   strip CSV column `v_ratio`, 3D strip overlay *V/V_inf*.
+6. **Propeller forces**: thrust and torque per point in the task log and in the CLI JSON (`"propellers"` per point: `thrust_N`,
+   `torque_Nm`, `v_axial_ms`, `induction_a`; top level `"propellers"` with the file, the count and `forces_included`).
+   Not added to the aero coefficients by default (they are an input; the drag polar stays the airframe's). With `prop_forces=1`:
+   F += T axis, M += (hub - CoG) x T axis - rotation Q axis (the torque reaction turns the plane against the propeller),
+   both divided by q_inf, in the far field force (so CL and CD include the thrust components) and in Mi.
+
+Applicability: T1 to T5 polars (and T8 in the library), quad panel and uniform-triangle panel methods, wings (not STL planes),
+no vorton wake. Otherwise the option is ignored with a message in the log and a warning (VLM: the VLM panel forces use the free
+stream Kutta-Joukowski in `WingXfl::panel4ComputeInviscidForces`, not coupled yet; TRILINEAR: not done). The stability derivatives
+(T1-T5 with derivatives, T7) are computed without the slipstream (logged).
+
+### Assumptions and limitations
+
+| ASSUMPTION | Cost if wrong |
+|---|---|
+| Uniform disk loading, uniform axial velocity across the tube | spanwise shape of the load inside the slipstream (real props: peak near 0.7 R, little at the hub) |
+| No induced velocity outside the tube; step at the tube edge | trailing vortices at the tube edges are sharper than real; the wing just outside the tube sees no upwash/downwash from the disk |
+| Straight tube along the thrust axis, not deflected by the wing nor by the angle of attack (the axis does not follow the flow) | at high alpha the slipstream position on the wing; for low-wing/high-wing aircraft the part of the wing immersed |
+| Infinite slipstream height (no finite-slipstream correction of J064764) | over-predicts the lift increase for slipstreams small compared with the chord (low aspect ratio of the immersed part) |
+| Swirl: free vortex from the torque, full value just behind the disk | swirl-induced lift asymmetry near the disk |
+| Total pressure jump dH = T/A (swirl energy not included) | Cp level on thick panels inside the tube (no net force on closed bodies) |
+| Linear superposition of several propellers, no mutual interaction | closely spaced propellers |
+| The wing does not act back on the propeller (no upwash at the disk, no change of T or Q) | propeller in strong upwash ahead of the wing |
+
+- The slipstream does not change the wake geometry nor the Trefftz-plane induced drag.
+- BEM (blade geometry, chord/twist/foil per radius) is not implemented: next step, to get T, Q and the radial load from the
+  propeller geometry and the local inflow, with a Conway distribution of the slipstream.
+- The finite slipstream-height correction of the AIAA J. paper J064764 ("Fast numerical modeling of propeller-wing aerodynamic
+  interactions") is not implemented; the NCSU low-order prop-VLM work reports good agreement for wing lift with CFD at slipstream
+  Re ~ 0.8e6. At Re ~ 3e4 the wing may separate near the LE in the prop wash (JSASS 2024): potential models are weak there.
+- Not saved with the operating points; the propellers are not recorded in the project (keep the JSON with the results).
+- Not available for LLT. The 3D view does not draw the slipstream tube.
+
+### Validation
+
+Unit tests (`tests/lib`): momentum identities (T = 2 rho A V^2 a (1+a), far-wake speed V(1+2a)), field properties (zero
+outside the tube, s -> -inf zero, s = 0 half, far wake full induction, swirl sign), JSON parsing and refusals, option off and
+zero thrust bit-identical to the run without propellers, CL rises with thrust, twin counter-rotating propellers give the same
+rolling moment as the run without propellers, T2 balance speed converges with the slipstream.
+
+Demo (illustrative numbers, not a measured propeller): `Evis_Mk2_0.41`, polar `T2-TriUniform-ThinSurf`, one tractor
+propeller D = 0.25 m, hub 0.03 m, hub at (0.21, 0, 0) m (0.05 m ahead of the root LE at x = 0.26 m), axis (-1,0,0),
+rotation +1, T = 8 N, Q = 0.4 N.m. Scripts and results: `results/overnight/item8/` (`run_demo.sh`, `table.md`,
+`spanwise_cl.png`, `v_ratio.png`).
+
+| alpha (deg) | V off / on (m/s) | CL off / on | CD off / on | Cm off / on | Cl (roll) on |
+|---|---|---|---|---|---|
+| 0 | 15.22 / 13.33 | 0.493 / 0.643 | 0.0321 / 0.0196 | 0.044 / 0.318 | -0.021 |
+| 4 | 11.83 / 10.00 | 0.816 / 1.141 | 0.0587 / 0.0375 | -0.017 / 0.538 | -0.035 |
+| 8 | 10.05 / 8.24 | 1.130 / 1.684 | 0.0978 / 0.0865 | -0.073 / 0.825 | -0.047 |
+
+Thrust and torque are not included (`prop_forces=0`). The slipstream raises V/V_inf to 1.49-1.73 over |y| < 0.11 m of the
+wing (a = 0.29 at alpha 0, 0.62 at alpha 8, the T2 speed falling with the higher CL). The swirl adds lift on one side and
+removes it on the other, giving a rolling moment. CDi (Trefftz plane) falls, at alpha 0 slightly below zero; not analysed in detail, probably because the
+Trefftz integral of the superposed wake circulation does not account for the jet momentum (ASSUMPTION, unverified): do not
+use CDi with the slipstream for performance. Cm rises strongly (+0.27 to +0.90): the extra lift is concentrated on the
+root chord close to the CoG; not checked against a reference, treat Cm with care.
+At alpha 4 and 8 the slipstream raises the local Cl above the foil polar range (clamped, reported as warnings).
 
 ## 9 Body BL
 
@@ -498,6 +636,8 @@ Approved by the owner on 2026-12-09; each item section gives the details when it
 | Ncrit band clamping | [0.5, 14]. ASSUMPTION: meaningful range of XFoil's Ncrit |
 | Ncrit from Tu (Mack) | Ncrit = -8.43 - 2.4 ln(Tu), Tu as a fraction |
 | Tu presets | wind tunnel 0.05 %, calm air 0.1 %, thermal 0.5 %, propeller wash 2 % |
+| Propeller axes | body axes x aft, y right, z up; `axis` = thrust direction ((-1,0,0) tractor); rotation +1 right-handed about the thrust axis |
+| Propeller slipstream | actuator disk, momentum theory, uniform loading; straight tube; strip Cl and Cd referred to q_inf; v_ratio = |V_inf + v_prop|/V_inf |
 | eta_t | Tail dynamic pressure ratio q_tail / q_inf; output only unless `tailwake_apply=1` |
 | LESP_crit | Critical leading edge suction parameter, default 0.2, settable (`lesp_crit`) |
 | dCl/dalpha 2D | Per degree |

@@ -173,6 +173,8 @@ std::vector<StripOverlayVariable> const &stripoverlay::variables()
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_LESP, m);}},
         {tr("eta_t"),            QString(),   tr("Tail dynamic pressure ratio q_local/q_inf (wing wake at the tail)"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_EtaT, m);}},
+        {tr("V/V_inf"),          QString(),   tr("Local speed ratio |V_inf + v_prop|/V_inf at the strip's quarter chord (propeller slipstream)"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_VRatio, m);}},
         {tr("Cl margin"),        QString(),   tr("Clmax_2D(Re) - Cl of the strip (stall diagnostics); 0 where not computed"), {},
             [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_ClMargin, m);}},
         {tr("Flags"),            QString(),   tr("Highest-priority flag of the strip, by increasing priority: BL captured, "

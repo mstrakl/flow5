@@ -1248,6 +1248,15 @@ void XPlane::fillWOppCurve(PlanePolar const*pWPolar, PlaneOpp const *pPOpp, int 
             }
             break;
         }
+        case 27:  // Propeller slipstream: local speed ratio |V_inf + v_prop|/V_inf at the strip's c/4
+        {
+            if(int(SD.m_Ext.m_VRatio.size())!=nstation) break;
+            for (int i=0; i<nstation; i++)
+            {
+                pCurve->appendPoint(SD.m_StripPos.at(i)*Units::mtoUnit(), SD.m_Ext.m_VRatio.at(i));
+            }
+            break;
+        }
     }
 }
 

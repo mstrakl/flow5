@@ -378,6 +378,7 @@ class TestCli : public QObject
         void runPolarValueRefusals();
         void runPolarRefusals();
         void runPolarExtAndStripCsv();
+        void runPolarProps();
         void runPolarSweepViscous();
         void runPolarNcritBand();
         void runPolarBodyBL();
@@ -1244,6 +1245,68 @@ void TestCli::runPolarRefusals()
 }
 
 
+void TestCli::runPolarProps()
+{
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QString out = path("props.fl5");
+    QStringList base = {"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "4", "--save", out};
+    auto writeText = [](QString const &file, QByteArray const &text)
+    {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(text);
+    };
+
+    // refusals: usage errors (exit 2) naming the file, the propeller and the key; nothing written
+    QString bad = path("bad_props.json");
+    writeText(bad, R"({"propellers": [{"name": "nose", "hub_m": [-0.15, 0, 0], "diameter_m": 0.3, "thrust_N": "eight"}]})");
+    CliRun r = runCli(base + QStringList{"--props", bad});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QString err = r.json["error"].toString();
+    QVERIFY2(err.contains("bad_props.json") && err.contains("propeller 1 'nose'") && err.contains("\"thrust_N\" must be a finite number"), qPrintable(err));
+    QVERIFY(!QFileInfo::exists(out));
+    writeText(bad, "{\"propellers\": [");
+    r = runCli(base + QStringList{"--props", bad});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("invalid JSON"), qPrintable(r.json["error"].toString()));
+    r = runCli(base + QStringList{"--props", path("missing.json")});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("could not open"), qPrintable(r.json["error"].toString()));
+    r = runCli(base + QStringList{"--ext", "prop=1"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("--props"), qPrintable(r.json["error"].toString()));
+    QVERIFY(!QFileInfo::exists(out));
+
+    // a tractor in front of the wing root: more lift, the propeller reported per point, v_ratio > 1 in the strip CSV
+    r = runCli(base);
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    double const CL0 = r.json["results"].toArray().first().toObject()["CL"].toDouble();
+    QFile::remove(out);
+
+    QString good = path("props.json");
+    writeText(good, R"({"propellers": [{"name": "nose", "hub_m": [-0.15, 0, 0], "axis": [-1, 0, 0], "diameter_m": 0.3, "hub_diameter_m": 0.03,
+                         "rotation": 1, "thrust_N": 4, "torque_Nm": 0.1}]})");
+    QString strips = path("prop_strips.csv");
+    r = runCli(base + QStringList{"--props", good, "--strip-csv", strips});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QCOMPARE(r.json["propellers"].toObject()["count"].toInt(), 1);
+    QCOMPARE(r.json["propellers"].toObject()["forces_included"].toBool(), false);
+    QJsonObject const point = r.json["results"].toArray().first().toObject();
+    QVERIFY(point["CL"].toDouble()>CL0);
+    QJsonObject const prop = point["propellers"].toArray().first().toObject();
+    QCOMPARE(prop["thrust_N"].toDouble(), 4.0);
+    QVERIFY(prop["induction_a"].toDouble()>0.0);
+
+    QStringList lines = QString::fromUtf8(fileBytes(strips)).split('\n', Qt::SkipEmptyParts);
+    int const iCol = lines.at(0).split(',').indexOf("v_ratio");
+    QVERIFY(iCol>0);
+    double vmax = 0.0;
+    for(int i=1; i<lines.size(); i++) vmax = std::max(vmax, lines.at(i).split(',').at(iCol).toDouble());
+    QVERIFY2(vmax>1.0, "the strips behind the propeller see a faster flow");
+}
+
+
 void TestCli::runPolarExtAndStripCsv()
 {
     QString in = path("empty.fl5");
@@ -1286,7 +1349,7 @@ void TestCli::runPolarExtAndStripCsv()
     QStringList const header = cli::stripCsvHeader("alpha_deg");
     QCOMPARE(lines.at(0), header.join(','));
     QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
-                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,flags,"
+                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,"
                                   "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te"));
     QCOMPARE(lines.size(), 1 + 2*nStrips);
     QStringList row = lines.at(1).split(',');

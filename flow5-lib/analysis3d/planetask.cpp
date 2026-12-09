@@ -620,6 +620,26 @@ bool PlaneTask::checkWPolarData(Plane const *pPlane, PlanePolar *pWPolar)
 
 void PlaneTask::loop()
 {
+    // viscous extensions, item 8: propeller slipstream
+    m_bPropActive = false;
+    if(m_ViscExt.propActive())
+    {
+        std::string why;
+        m_bPropActive = propSlipstreamSupported(why);
+        if(!m_bPropActive)
+        {
+            traceStdLog("\nPropeller slipstream NOT applied: " + why + "\n");
+            m_bWarning = true;
+        }
+        else
+        {
+            traceStdLog(std::format("\nPropeller slipstream applied: {:d} propeller(s), actuator disk model\n", int(m_ViscExt.m_Props.size())));
+            if(m_bDerivatives)          traceStdLog("   Note: the stability derivatives are computed without the slipstream\n");
+            if(m_pPlPolar->isViscous() && !m_pPlPolar->isViscInterpolated())
+                traceStdLog("   Note: the on-the-fly XFoil viscous drag does not use the slipstream's local speed\n");
+        }
+    }
+
     if(m_pPlPolar->isType123458())
     {
         if(m_pPlPolar->isType8())
@@ -1385,7 +1405,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
             WingXfl *pWing = pPlaneXfl->wing(iw);
 
             // tail wake option: keep the strip forces of the elevator, to scale them by eta_t
-            if(m_ViscExt.m_bTailWake && m_ViscExt.m_bTailWakeApply && pWing->isElevator())
+            if(m_ViscExt.m_bTailWake && m_ViscExt.m_bTailWakeApply && pWing->isElevator() && m_SpanDistFF[iw].m_Ext.size()!=pWing->nStations())
                 m_SpanDistFF[iw].m_Ext.resize(pWing->nStations());
 
             //Compute aero forces and span distributions
@@ -1579,6 +1599,9 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
         m_AF.addFsum(AF.Fsum());
         Mi = AF.Mi();
     }
+
+    // item 8: the propellers' thrust and torque reaction, only if requested
+    if(m_bPropActive && m_ViscExt.m_bPropForces && !bInGeomAxes) addPropForces(QInf, CoG, Force, Mi);
 
     m_AF.setFff(Force);          // N/q, body axes
     m_AF.setMi(Mi);
@@ -2375,6 +2398,8 @@ bool PlaneTask::T123458Loop()
 
         if(m_QInf<0) continue;
 
+        if(m_bPropActive && !solvePropSlipstream(m_Alpha, m_Beta, m_pPlPolar->mass())) continue; // item 8: re-solves with the slipstream, sets m_QInf for T2/T3
+
         scaleResultsToSpeed(1.0, m_QInf);
 
         if (isCancelled()) return true;
@@ -2390,7 +2415,9 @@ bool PlaneTask::T123458Loop()
         m_pPA->m_wVLocal = wVLocal;
 
         m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal);
+        if(m_bPropActive) addPropToCpInputs(VInf, VLocal);
         m_pPA->computeOnBodyCp(VInf, VLocal, m_pPA->m_Cp);
+        if(m_bPropActive) correctPropCp(m_Alpha, m_Beta, m_pPA->m_Cp);
         if (isCancelled()) return true;
 
         str = "       Calculating plane\n";
@@ -3431,6 +3458,10 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
     sd.m_Re.clear();
     for (int m=0; m<pWing->nStations(); m++)  sd.m_Re.push_back(SpanResFF.m_Chord.at(m) * QInf /pWPolar->viscosity());
 
+    // item 8: in the slipstream, the 2D lookups use the local speed: Re_local = Re VRatio, Cl_local = Cl/VRatio^2
+    bool const bProp = m_bPropActive && int(sd.m_Ext.m_VRatio.size())==pWing->nStations();
+    if(bProp) for (int m=0; m<pWing->nStations(); m++)  sd.m_Re[m] *= sd.m_Ext.m_VRatio.at(m);
+
     bool const bSweep = m_ViscExt.m_bSweepCorrection;
     if(bSweep && sd.m_Ext.size()!=pWing->nStations()) sd.m_Ext.resize(pWing->nStations());
 
@@ -3467,8 +3498,10 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
                             + Units::lengthUnitLabel() + ": " + sweepSec.clampMessage(rawSweep_deg) + "\n";
                 }
             }
+            double const qRatio = bProp ? sd.m_Ext.m_VRatio.at(m)*sd.m_Ext.m_VRatio.at(m) : 1.0; // item 8: q_local/q_inf
+            double const ClLocal = bProp ? sd.m_Cl.at(m)/qRatio : sd.m_Cl.at(m);
             double const ReLookup = sweepSec.normalRe(sd.m_Re.at(m));
-            double const ClLookup = sweepSec.normalCl(sd.m_Cl.at(m));
+            double const ClLookup = sweepSec.normalCl(ClLocal);
 
             double CdA(0.0), CdB(0.0), XTrTopA(1.0), XTrTopB(1.0), XTrBotA(1.0), XTrBotB(1.0);
 
@@ -3524,12 +3557,12 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
             }
             else
             {
-                double aoa_effective = sd.m_Alpha_0.at(m) + (sd.m_Cl.at(m)/2.0/PI) *180.0/PI - m_gamma.at(iStation0+m);
+                double aoa_effective = sd.m_Alpha_0.at(m) + (ClLocal/2.0/PI) *180.0/PI - m_gamma.at(iStation0+m);
 
                 if(sweepSec.m_bActive)
                 {
                     // ASSUMPTION: Cd of the swept strip = Cd of the normal section (no cos factor), see viscous_extensions.md section 1
-                    double aoa_swept = sd.m_Alpha_0.at(m) + sweepSec.angleFromLift_deg(sd.m_Cl.at(m)) - m_gamma.at(iStation0+m);
+                    double aoa_swept = sd.m_Alpha_0.at(m) + sweepSec.angleFromLift_deg(ClLocal) - m_gamma.at(iStation0+m);
                     double alpha0Normal = Objects2d::getZeroLiftAngle(surf.foilA(), surf.foilB(), ReLookup, tau);
                     aoa_effective = sweepSec.normalAlpha(aoa_swept, sd.m_Alpha_0.at(m), alpha0Normal);
                 }
@@ -3589,6 +3622,7 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
             nStrips++;
 
             sd.m_PCd[m]    = CdA     * (1.0-tau) + CdB     * tau;
+            if(bProp) sd.m_PCd[m] *= qRatio; // item 8: the local Cd referred to q_inf, like the strip Cl
             sd.m_XTrTop[m] = XTrTopA * (1.0-tau) + XTrTopB * tau;
             sd.m_XTrBot[m] = XTrBotA * (1.0-tau) + XTrBotB * tau;
 

@@ -181,6 +181,7 @@ class FL5LIB_EXPORT PanelAnalysis
         bool m_bSequence;           /**< true if the calculation is should be performed for a range of aoa */
         bool m_bWarning;     /**< true if one the OpPoints could not be properly interpolated */
         bool m_bMatrixError;
+        bool m_bLocalSourceField = false; /**< Axis fork, propeller slipstream: if true, makeRHS() sets the source strength of each thick panel from the velocity field at that panel instead of at the row's panel */
 
         xfl::enumAnalysisStatus m_AnalysisStatus;
         int m_nBlocks;              /** the number of row blocks for multithreading */
