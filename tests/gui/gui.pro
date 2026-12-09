@@ -15,6 +15,8 @@ APPOBJECTS = $$files($$FL5BUILD/flow5-app/objects/*.o)
 APPOBJECTS -= $$FL5BUILD/flow5-app/objects/main.o
 isEmpty(APPOBJECTS): error("No object files in $$FL5BUILD/flow5-app/objects: build the app first")
 LIBS += $$APPOBJECTS
+# relink when the app is rebuilt: otherwise the test would run the old app code
+POST_TARGETDEPS += $$APPOBJECTS
 
 # the app's other dependencies, as in flow5-app.pro
 LIBS += -lgmsh -lGL

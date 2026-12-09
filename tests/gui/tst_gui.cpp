@@ -40,16 +40,20 @@
 #include <QTimer>
 
 #include <api/api.h>
+#include <api/foil.h>
+#include <api/objects2d.h>
 #include <api/objects3d.h>
 #include <api/planeopp.h>
 #include <api/planepolar.h>
 #include <api/planexfl.h>
 
 #include <globals/mainframe.h>
+#include <interfaces/editors/foiledit/foilrepaneldlg.h>
 #include <interfaces/graphs/graph/curve.h>
 #include <interfaces/graphs/graph/graph.h>
 #include <interfaces/widgets/customwts/actionitemmodel.h>
 #include <interfaces/widgets/customwts/cptableview.h>
+#include <interfaces/widgets/customwts/intedit.h>
 #include <modules/xplane/controls/planeexplorer.h>
 #include <modules/xplane/controls/stabtimectrls.h>
 #include <modules/xplane/xplane.h>
@@ -110,6 +114,7 @@ class TestGui : public QObject
         void timeResponsesComparedAcrossPointsCanBeDeleted();
         void deletingPolarPOppsEmptiesThePolarCurves();
         void deletingAllPOppsEmptiesThePolars();
+        void foilRepanelRefreshesDerivedGeometry();
 
     private:
         void loadIntoXPlane();
@@ -385,6 +390,49 @@ void TestGui::deletingAllPOppsEmptiesThePolars()
     QCOMPARE(m_pT1Polar->dataSize(), 0);
     QCOMPARE(pT7Polar->dataSize(), 0);
     QCOMPARE(polarCurvePoints(m_pT1Polar), 0);
+}
+
+
+/**
+ * The spline repanel dialog must leave a foil whose derived geometry (surfaces, camber line, normals, LE)
+ * matches its new nodes, as the XFoil paneling dialog and a reloaded project do (Foil::initGeometry).
+ */
+void TestGui::foilRepanelRefreshesDerivedGeometry()
+{
+    constexpr int NEWNODES = 61;           /**< node count requested in the dialog; differs from the fixture's */
+    constexpr double GEOM_TOL = 1.e-12;    /**< same nodes, same computation: equal to rounding */
+
+    Foil *pFoil = Objects2d::foil("NACA 2412");
+    QVERIFY(pFoil);
+    QVERIFY(pFoil->nBaseNodes()!=NEWNODES);
+
+    FoilRepanelDlg dlg(m_pMainFrame);
+    dlg.initDialog(pFoil);
+    QList<IntEdit*> edits = dlg.findChildren<IntEdit*>();
+    QCOMPARE(edits.size(), 1);
+    edits.first()->setValue(NEWNODES);
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply"));
+
+    Foil const *pBuffer = dlg.bufferFoil();
+    QCOMPARE(pBuffer->nBaseNodes(), NEWNODES);
+
+    // reference: the same nodes with the geometry rebuilt as on project load
+    Foil ref;
+    ref.copy(pBuffer);
+    QVERIFY(ref.initGeometry());
+
+    QCOMPARE(pBuffer->nNodes(), ref.nNodes());
+    for(int i=0; i<ref.nNodes(); i++)
+    {
+        QVERIFY(std::fabs(pBuffer->normal(i).x-ref.normal(i).x)<GEOM_TOL);
+        QVERIFY(std::fabs(pBuffer->normal(i).y-ref.normal(i).y)<GEOM_TOL);
+    }
+    QVERIFY(std::fabs(pBuffer->LE().x-ref.LE().x)<GEOM_TOL);
+    QVERIFY(std::fabs(pBuffer->LE().y-ref.LE().y)<GEOM_TOL);
+    QCOMPARE(pBuffer->CbLine().size(), ref.CbLine().size());
+    for(size_t i=0; i<ref.CbLine().size(); i++)
+        QVERIFY(std::fabs(pBuffer->CbLine().at(i).y-ref.CbLine().at(i).y)<GEOM_TOL);
+    QVERIFY(std::fabs(pBuffer->maxThickness()-ref.maxThickness())<GEOM_TOL);
 }
 
 

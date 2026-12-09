@@ -230,7 +230,9 @@ void FoilRepanelDlg::onApply()
     m_pBufferFoil->setBunchParameters(m_pCS->bunchType(), m_pCS->bunchAmplitude()); // save the bunch parameters
 
     m_pBufferFoil->setBaseNodes(m_pCS->outputPts());
-    m_pBufferFoil->applyBase();
+    // rebuild the surfaces, camber line, normals and LE from the new nodes, as XFoilPanelDlg::onApply does;
+    // applyBase() alone kept those of the old nodes until the project was reloaded
+    m_pBufferFoil->initGeometry();
 
 
 //    m_pBufferFoil->setNodes(m_pCS->outputPts());
