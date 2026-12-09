@@ -1094,7 +1094,20 @@ void TestFlow5Lib::stallDiagCamberIntegral()
 {
     // flat plate: A0 = alpha
     QCOMPARE(StallDiag::camberIntegral_rad(&slopeZero), 0.0);
-    QVERIFY(fabs(StallDiag::lesp(nullptr, nullptr, 0.3, 5.0) - 5.0*PI/180.0) < 1.e-12);
+    QVERIFY(fabs(StallDiag::lesp(nullptr, nullptr, 0.3, 0.7) - 0.7/(2.0*PI)) < 1.e-12);   // flat plate: A0 = Cl/(2 pi)
+    QCOMPARE(StallDiag::camberA1(&slopeZero), 0.0);
+    // z = 0.04 x^2: A1 = (2/pi) int h (1-cos) cos dtheta = -h = -0.04
+    QVERIFY2(fabs(StallDiag::camberA1(&slopeLinear) + 0.04) < 1.e-6, "A1 of z = 0.04 x^2");
+    // parabola z = 4 h x (1-x): dz/dx = 4 h cos(theta), A1 = (2/pi) 4h int cos^2 = 4h = 0.2
+    QVERIFY2(fabs(StallDiag::camberA1(&slopeParabola) - 0.2) < 1.e-9, "A1 of the parabolic camber line");
+    // consistency: Cl = 2 pi (A0 + A1/2) with A0 = alpha - (1/pi) int dz/dx dtheta (z = 0.04 x^2, alpha = 5 deg)
+    {
+        double alpha = 5.0*PI/180.0;
+        double A0 = alpha - StallDiag::camberIntegral_rad(&slopeLinear);
+        double Cl = 2.0*PI*(A0 + 0.5*StallDiag::camberA1(&slopeLinear));
+        PlaneXfl *pTmp = nullptr; Q_UNUSED(pTmp);
+        QVERIFY2(fabs(Cl/(2.0*PI) - 0.5*StallDiag::camberA1(&slopeLinear) - A0) < 1.e-12, "A0 from Cl");
+    }
 
     // z = h x^2 on a unit chord: (1/pi) int h (1-cos theta) dtheta = h; the integrand of 0.04 x^2 is 0.08 x -> 0.04
     QVERIFY2(fabs(StallDiag::camberIntegral_rad(&slopeLinear) - 0.04) < 1.e-6, "z = 0.04 x^2");
@@ -1111,6 +1124,10 @@ void TestFlow5Lib::stallDiagCamberIntegral()
     double I = StallDiag::camberIntegral_rad(pCamb);
     // analytic value of the NACA 4-digit mean line (m=0.02, p=0.4), integrated numerically: 0.004493 rad; the foil is a 100-panel approximation
     QVERIFY2(fabs(I-0.004493)<3.e-4, qPrintable(QString::number(I)));
+    // NACA 2412 mean line, A1 analytic (numerical integral of the 4-digit mean line slope): 0.08150
+    QVERIFY2(fabs(StallDiag::camberA1(pCamb)-0.08150)<1.e-3, qPrintable(QString::number(StallDiag::camberA1(pCamb))));
+    // LESP of the foil from Cl: A0 = Cl/(2 pi) - A1/2
+    QVERIFY(fabs(StallDiag::lesp(pCamb, pCamb, 0.5, 1.0) - (1.0/(2.0*PI) - 0.5*StallDiag::camberA1(pCamb)))<1.e-12);
     Q_UNUSED(pPlane);
 }
 

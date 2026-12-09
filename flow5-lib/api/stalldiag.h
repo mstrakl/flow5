@@ -66,11 +66,22 @@ namespace StallDiag
     FL5LIB_EXPORT double camberIntegral_rad(double (*slope)(double x));
 
     /**
-     * Leading edge suction parameter = thin airfoil Fourier coefficient A0 = alpha_rad - (1/pi) integral_0^pi (dz/dx) dtheta,
-     * blended between the two foils with tau. alpha is measured from the chord line.
-     * Ref.: Ramesh et al., J. Fluid Mech. 751 (2014); Katz and Plotkin, Low-Speed Aerodynamics, thin airfoil theory.
+     * Thin airfoil Fourier coefficient A1 = (2/pi) integral_0^pi (dz/dx)(theta) cos(theta) dtheta of the foil's base mid camber line
+     * (dimensionless, chord normalised to 1); 0 if the foil is null or has no camber line.
      */
-    FL5LIB_EXPORT double lesp(Foil const *pFoilA, Foil const *pFoilB, double tau, double alpha_deg);
+    FL5LIB_EXPORT double camberA1(Foil const *pFoil);
+
+    /** same for a function dz/dx(x), x in [0,1]; used for the unit tests */
+    FL5LIB_EXPORT double camberA1(double (*slope)(double x));
+
+    /**
+     * Leading edge suction parameter = thin airfoil Fourier coefficient A0, blended between the two foils with tau.
+     * Thin airfoil theory: Cl = 2 pi (A0 + A1/2), hence A0 = Cl/(2 pi) - A1/2, with the 3D strip Cl and the camber line only:
+     * independent of any polar derived zero lift angle. (Equivalent to A0 = alpha - (1/pi) integral (dz/dx) dtheta, alpha from the chord line.)
+     * Ref.: Ramesh et al., J. Fluid Mech. 751 (2014); Katz and Plotkin, Low-Speed Aerodynamics, thin airfoil theory.
+     * @param Cl the strip's lift coefficient, dimensionless
+     */
+    FL5LIB_EXPORT double lesp(Foil const *pFoilA, Foil const *pFoilB, double tau, double Cl);
 
     /**
      * Slope dCl/dalpha, in 1/degree, of the 2D polar mesh at (Re, alpha), by central finite difference of step s_dAlphaStep_deg.

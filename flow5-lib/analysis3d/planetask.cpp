@@ -3765,7 +3765,7 @@ void PlaneTask::computeStallDiagnostics(WingXfl const *pWing, int iStation0, Spa
             double aoaEff_deg = alpha0_deg + (sd.m_Cl.at(m)/2.0/PI)*180.0/PI - m_gamma.at(iStation0+m);
 
             // 1. leading edge suction parameter
-            double lesp = StallDiag::lesp(surf.foilA(), surf.foilB(), tau, aoaEff_deg);
+            double lesp = StallDiag::lesp(surf.foilA(), surf.foilB(), tau, sd.m_Cl.at(m)); // from the strip Cl and the camber line only
             // 2. 2D lift slope and Clmax
             bool bClamped(false), bValid(false), bOutRe(false), bValidMax(false);
             double slope = StallDiag::clAlphaSlope2D(surf.foilA(), surf.foilB(), Re, aoaEff_deg, tau, bClamped, bValid);

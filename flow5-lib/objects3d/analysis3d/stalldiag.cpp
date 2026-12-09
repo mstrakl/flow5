@@ -53,6 +53,20 @@ namespace
         return sum / double(StallDiag::s_NThetaIntervals);
     }
 
+    /** (2/pi) integral_0^pi slope(x(theta)) cos(theta) dtheta, midpoint rule; thin airfoil A1 */
+    template<typename Slope>
+    double integrateA1(Slope const &slope)
+    {
+        double sum = 0.0;
+        for(int i=0; i<StallDiag::s_NThetaIntervals; i++)
+        {
+            double theta = (double(i)+0.5) * PI / double(StallDiag::s_NThetaIntervals);
+            double x = 0.5*(1.0-cos(theta));
+            sum += slope(x)*cos(theta);
+        }
+        return 2.0*sum / double(StallDiag::s_NThetaIntervals);
+    }
+
     /** the fixed-speed polars of a foil that have data, sorted by Reynolds number */
     std::vector<Polar const*> foilPolars(Foil const *pFoil)
     {
@@ -127,12 +141,24 @@ double StallDiag::camberIntegral_rad(double (*slope)(double x))
 }
 
 
-double StallDiag::lesp(Foil const *pFoilA, Foil const *pFoilB, double tau, double alpha_deg)
+double StallDiag::camberA1(Foil const *pFoil)
+{
+    if(!pFoil || pFoil->baseCbLine().size()<2) return 0.0;
+    return integrateA1([pFoil](double x){return tan(pFoil->camberSlope(x));});
+}
+
+
+double StallDiag::camberA1(double (*slope)(double x))
+{
+    return integrateA1(slope);
+}
+
+
+double StallDiag::lesp(Foil const *pFoilA, Foil const *pFoilB, double tau, double Cl)
 {
     tau = std::clamp(tau, 0.0, 1.0);
-    double alpha_rad = alpha_deg * PI/180.0;
-    double A0A = alpha_rad - camberIntegral_rad(pFoilA);
-    double A0B = alpha_rad - camberIntegral_rad(pFoilB);
+    double A0A = Cl/(2.0*PI) - 0.5*camberA1(pFoilA);
+    double A0B = Cl/(2.0*PI) - 0.5*camberA1(pFoilB);
     return (1.0-tau)*A0A + tau*A0B;
 }
 

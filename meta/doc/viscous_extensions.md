@@ -212,13 +212,13 @@ Output-only indicators per strip, from the strip results of a viscous analysis. 
 are bit-identical to `diag=0` (checked by a test). Computed after the viscous lookup in `PlaneTask::computeStallDiagnostics`
 (`flow5-lib/objects3d/analysis3d/stalldiag.cpp`), for the interpolated polars and for XFoil on the fly.
 
-Effective angle: alpha_eff = alpha_0L + Cl/(2 pi) - virtual twist, in degrees from the chord line, the one the viscous
-lookup uses (`computeViscousDrag`, alpha branch), with the strip's 3D Cl.
+Effective angle for the 2D slope: alpha_eff = alpha_0L + Cl/(2 pi) - virtual twist, in degrees from the chord line, the one the viscous
+lookup uses (`computeViscousDrag`, alpha branch), with the strip's 3D Cl. LESP does not use it (see below).
 
 | Quantity | Definition | Flag |
 |---|---|---|
 | `dclda2d` (1/deg) | dCl/dalpha of the 2D polar mesh at (strip Re, alpha_eff): central difference, step 0.5 deg, foil A/B blended with tau. At the edge of the polar's alpha range: one-sided difference, flag Clamped; beyond the range: 0, Clamped | StallCell (2) if < 0 (Spalart 2014, AIAA J. 52(8): the uniform spanwise solution is unstable where the section slope is negative) |
-| `lesp` | thin airfoil A0 = alpha_eff(rad) - (1/pi) int_0^pi (dz/dx)(theta) dtheta, x = c/2 (1 - cos theta), camber line of the foil (A/B blended with tau) | LEStall (4) if abs(LESP) > `lesp_crit` (Ramesh et al., JFM 751, 2014) |
+| `lesp` | thin airfoil A0 = Cl_strip/(2 pi) - A1/2 (from Cl = 2 pi (A0 + A1/2)), A1 = (2/pi) int_0^pi (dz/dx) cos(theta) dtheta, x = c/2 (1 - cos theta), camber line of the foil (A/B blended with tau); independent of the polar's zero-lift angle | LEStall (4) if abs(LESP) > `lesp_crit` (Ramesh et al., JFM 751, 2014) |
 | `cl_margin` | Clmax_2D(Re) - Cl_strip; Clmax = max Cl of each polar, linear in Re between the two polars enclosing Re (first/last polar outside), A/B blended | StallMargin (32) if < 0.1 |
 | flags | bit 1 Clamped: viscous lookup clamped at the strip (Re or alpha outside the mesh, or Cl unavailable) or the slope difference one-sided | |
 
@@ -231,7 +231,7 @@ GUI: *Analysis > Viscous extensions > Stall diagnostics* (check box and critical
 
 ASSUMPTIONs: LESP_crit 0.2 is case specific (Ramesh et al.: SD7003, Re 20k); the Cl margin threshold 0.1 and the 0.5 deg
 step are engineering choices (named constants in `stalldiag.h`). A0 uses the unflapped base camber line of the foil
-(flap deflection ignored) and alpha_eff from the thin-airfoil relation, so LESP is approximate for thick or strongly swept
+(flap deflection ignored) and the thin-airfoil Cl relation, so LESP is approximate for thick or strongly swept
 sections. The camber slope is piecewise constant (foil mid line points).
 
 Limitations: LLT is not covered (LLT stations are not the strips; the CLI refuses LLT). With XFoil on the fly, dCl/dalpha and
