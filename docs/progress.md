@@ -5,7 +5,7 @@ docs/overnight/assumptions.md (open decisions register).
 
 ## 2026-12-10 — viscous-extension options and strip results saved in the project (A1)
 
-Commits 6701aed..be51504 on feature/cli. Full suite at be51504 (FLOW5_TEST_EVIS set): lib 140 + 1 skip, gui 14 + 2 skips,
+Commits 8d59ae3..d0887a8 on feature/cli. Full suite at be51504 (pre-rebase hash; rebased onto a517780, c18172d as d0887a8) (FLOW5_TEST_EVIS set): lib 140 + 1 skip, gui 14 + 2 skips,
 cli 56. User doc: meta/doc/viscous_extensions.md "Storage".
 
 Owner-approved design:
