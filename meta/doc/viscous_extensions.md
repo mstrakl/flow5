@@ -608,6 +608,13 @@ the free stream at alpha = beta = 0 is +x):
      chord point, F = rho Gamma (V_inf + v_prop) x l (`StripExt::m_VSlip`). Its component along the free stream from the swirl
      (lift tilted forward on the up-going blade side) appears in CDi as a negative contribution (swirl recovery).
      The Trefftz-plane induced drag is upstream's (wake panels with V_inf; the interaction of the slipstream with the wake is not modelled).
+   - **CDi with the slipstream is not valid for performance** (and CD inherits it): it adds the far-field Trefftz drag of the
+     wake in the free stream to a near-field term, the streamwise Kutta-Joukowski force of the slipstream velocities
+     (V_inf x Gamma has no streamwise part, so this term is the slipstream's alone). The two are computed apart
+     (`PlaneTask::computePropInducedForces`) and written to the task log per point
+     (`CDi = ...: Trefftz plane ..., slipstream Kutta-Joukowski term ...`); the CLI JSON has `"cdi_valid": false` per point and
+     in the top-level `"propellers"` object, with a `"cdi_note"`. A consistent induced drag (Trefftz plane of the jet, or a
+     near-field drag of all the surfaces) is not implemented.
    - Panel pressures (Cm, Cl roll, Cn, fuselage forces, strip pressure moments): Cp = (p - p_inf)/q_inf = 1 + dH/q_inf - |V_surface|^2/V_inf^2
      with V_surface = V_inf + w + the doublet perturbation of both solutions. For thin surfaces only the difference across the
      surface counts and dH cancels.
@@ -620,6 +627,8 @@ the free stream at alpha = beta = 0 is +x):
    strip CSV column `v_ratio`, 3D strip overlay *V/V_inf*.
 6. **Propeller forces**: thrust and torque per point in the task log and in the CLI JSON (`"propellers"` per point: `thrust_N`,
    `torque_Nm`, `v_axial_ms`, `induction_a`; top level `"propellers"` with the file, the count and `forces_included`).
+   Per point, `"wings"` gives each wing's share of CL, CDi and Cmi (inviscid pitching moment from the panel pressures), referred
+   to the polar's reference area and chord, so that the change of Cm can be split into wing and tail.
    Not added to the aero coefficients by default (they are an input; the drag polar stays the airframe's). With `prop_forces=1`:
    F += T axis, M += (hub - CoG) x T axis - rotation Q axis (the torque reaction turns the plane against the propeller),
    both divided by q_inf, in the far field force (so CL and CD include the thrust components) and in Mi.
@@ -637,7 +646,7 @@ stream Kutta-Joukowski in `WingXfl::panel4ComputeInviscidForces`, not coupled ye
 | No induced velocity outside the tube; step at the tube edge | trailing vortices at the tube edges are sharper than real; the wing just outside the tube sees no upwash/downwash from the disk |
 | Straight tube along the thrust axis, not deflected by the wing nor by the angle of attack (the axis does not follow the flow) | at high alpha the slipstream position on the wing; for low-wing/high-wing aircraft the part of the wing immersed |
 | Infinite slipstream height (no finite-slipstream correction of J064764) | over-predicts the lift increase for slipstreams small compared with the chord (low aspect ratio of the immersed part) |
-| Swirl: free vortex from the torque, full value just behind the disk | swirl-induced lift asymmetry near the disk |
+| Swirl: free vortex from the torque, full value just behind the disk, down to the contracted hub radius | v_theta = K/r is large near the axis (Evis demo: v_theta/V_local about 1.2 at r = 0.02 m): the swirl terms in CDi, Cm and the root strip loads are over-predicted. Real propellers carry little torque near the hub; a bounded swirl (core or radial load from BEM) is the fix, not implemented |
 | Total pressure jump dH = T/A (swirl energy not included) | Cp level on thick panels inside the tube (no net force on closed bodies) |
 | Linear superposition of several propellers, no mutual interaction | closely spaced propellers |
 | The wing does not act back on the propeller (no upwash at the disk, no change of T or Q) | propeller in strong upwash ahead of the wing |
@@ -671,10 +680,39 @@ rotation +1, T = 8 N, Q = 0.4 N.m. Scripts and results: `results/overnight/item8
 
 Thrust and torque are not included (`prop_forces=0`). The slipstream raises V/V_inf to 1.49-1.73 over |y| < 0.11 m of the
 wing (a = 0.29 at alpha 0, 0.62 at alpha 8, the T2 speed falling with the higher CL). The swirl adds lift on one side and
-removes it on the other, giving a rolling moment. CDi (Trefftz plane) falls, at alpha 0 slightly below zero; not analysed in detail, probably because the
-Trefftz integral of the superposed wake circulation does not account for the jet momentum (ASSUMPTION, unverified): do not
-use CDi with the slipstream for performance. Cm rises strongly (+0.27 to +0.90): the extra lift is concentrated on the
-root chord close to the CoG; not checked against a reference, treat Cm with care.
+removes it on the other, giving a rolling moment.
+
+Diagnosis of CDi and Cm (same plane, cases: T = 0; T = 8 N without torque "Q0"; T = 8 N, Q = 0.4 N.m "on"; CLI `"wings"`
+and log; scripts `run_diag2.sh`, `decomp.py`):
+
+| alpha (deg) | case | CDi | Trefftz | KJ slipstream | Cm | wing Cmi | elevator Cmi | elevator CL |
+|---|---|---|---|---|---|---|---|---|
+| 0 | T = 0 | 0.0177 | 0.0177 | 0 | 0.044 | -0.129 | 0.173 | -0.084 |
+| 0 | Q0 | 0.0263 | 0.0267 | -0.0004 | 0.170 | -0.176 | 0.345 | -0.173 |
+| 0 | on | -0.0024 | 0.0626 | -0.0650 | 0.318 | -0.213 | 0.530 | -0.172 |
+| 4 | T = 0 | 0.0408 | 0.0408 | 0 | -0.017 | -0.141 | 0.124 | -0.060 |
+| 4 | Q0 | 0.0733 | 0.0607 | 0.0126 | 0.177 | -0.219 | 0.396 | -0.201 |
+| 4 | on | 0.0026 | 0.1494 | -0.1468 | 0.538 | -0.319 | 0.857 | -0.198 |
+| 8 | T = 0 | 0.0750 | 0.0750 | 0 | -0.073 | -0.151 | 0.077 | -0.035 |
+| 8 | Q0 | 0.1582 | 0.1087 | 0.0494 | 0.177 | -0.260 | 0.437 | -0.223 |
+| 8 | on | 0.0334 | 0.2667 | -0.2333 | 0.825 | -0.440 | 1.266 | -0.215 |
+
+- CDi: without swirl CDi rises with the slipstream, as expected (at alpha > 0 the KJ term is positive: the jet is along the
+  body x axis, so the lift of the immersed strips is tilted back by alpha). The negative CDi comes from the swirl's KJ term
+  (-0.065 to -0.233), which outweighs the Trefftz increase. Its sign is physical (swirl recovery), its size is not: it is
+  driven by the free-vortex core and by the high illustrative torque (Q = 0.4 N.m at T = 8 N and 13 m/s is about 30 %
+  propulsive efficiency at 8000 rpm). Hence `cdi_valid = false`.
+- Cm, jet without swirl (+0.13 to +0.25): almost all on the elevator. The V-tail root (z = 0.02 m) lies on the propeller axis;
+  about half of its area is inside the contracted tube (radius 0.11 m), and its download doubles (CL_elev -0.084 to -0.173 at
+  alpha 0). Hand estimate: in-jet area fraction 0.54 x q ratio (1+2a)^2 = 2.5 gives a tail force factor 0.46 + 0.54 x 2.5 = 1.8,
+  so elevator Cmi 0.17 to 0.31; computed 0.35, the rest from the higher wing downwash. Physical for a straight tube on this
+  layout, but the real slipstream is deflected down by the wing: with the mean downwash 2 CL/(pi AR) = 5 deg at alpha 0
+  (AR 5.6) the tube axis is about 0.05 m lower at the tail, the in-jet fraction drops to roughly 0.35, and the tail term to
+  about +0.09 (estimate). Tube deflection is not modelled.
+- Cm, swirl (another +0.15 to +0.65): also on the elevator, but with no change of the elevator CL, i.e. a pure pitching couple
+  from the panel pressures on a V-tail whose root sits in the swirl core (v_theta about 1.2 V_local at r = 0.02 m). Not
+  understood, probably an artefact of the 1/r core in the panel pressures (Cp from the local onset field, while CL comes from
+  the strip Kutta-Joukowski forces); treat Cm with swirl as **not reliable**, especially with a tail on or near the axis.
 At alpha 4 and 8 the slipstream raises the local Cl above the foil polar range (clamped, reported as warnings).
 
 ## 9 Body BL

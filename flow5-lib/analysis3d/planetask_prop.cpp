@@ -167,8 +167,7 @@ bool PlaneTask::solvePropSlipstream(double alpha, double beta, double mass)
             if(!pPanel->isMidPanel()) m_pPA->m_Sigma[i] += m_pPA->sourceStrength(pPanel->normal(), m_PropW.at(i));
         }
 
-        computeInducedForces(alpha, beta, 1.0);
-        computeInducedDrag(  alpha, beta, 1.0);
+        computePropInducedForces(alpha, beta);
 
         if(!bFreeSpeed) break;
 
@@ -217,8 +216,7 @@ bool PlaneTask::solvePropSlipstream(double alpha, double beta, double mass)
             Panel const *pPanel = m_pPA->panelAt(i);
             if(!pPanel->isMidPanel()) m_pPA->m_Sigma[i] += m_pPA->sourceStrength(pPanel->normal(), m_PropW.at(i));
         }
-        computeInducedForces(alpha, beta, 1.0);
-        computeInducedDrag(  alpha, beta, 1.0);
+        computePropInducedForces(alpha, beta);
     }
     m_QInf = V;
 
@@ -230,6 +228,10 @@ bool PlaneTask::solvePropSlipstream(double alpha, double beta, double mass)
     m_pPA->makeLocalVelocities(muProp, empty, empty, m_PropVLocal, vDummy, wDummy, objects::windDirection(alpha, beta));
 
     traceStdLog("       Propeller slipstream:\n");
+    // the induced drag mixes a far-field and a near-field term: see computePropInducedForces()
+    traceStdLog(std::format("          CDi = {:.5f}: Trefftz plane {:.5f}, slipstream Kutta-Joukowski term {:.5f} "
+                            "(swirl recovery); not valid for performance\n",
+                            m_PropCDiTrefftz+m_PropCDiKJ, m_PropCDiTrefftz, m_PropCDiKJ));
     std::string const summary = propslip::summary(m_ViscExt.m_Props, m_PropDisks);
     size_t pos = 0;
     while(pos<summary.size())
@@ -240,6 +242,26 @@ bool PlaneTask::solvePropSlipstream(double alpha, double beta, double mass)
         pos = eol+1;
     }
     return true;
+}
+
+
+void PlaneTask::computePropInducedForces(double alpha, double beta)
+{
+    // computeInducedForces() applies Kutta-Joukowski with the local velocity V_inf + v_prop on the bound vortices.
+    // V_inf x Gamma has no component along the wind, so the streamwise part of these forces is the slipstream term alone:
+    // mainly the swirl's normal velocity times the bound circulation, a near-field thrust (swirl recovery).
+    // computeInducedDrag() then adds the Trefftz plane drag, which sees the wake circulation in the free stream only.
+    // The two are kept apart here so that they can be reported.
+    Vector3d const winddir = objects::windDirection(alpha, beta);
+    double const S = m_pPlPolar->referenceArea();    // m2
+    computeInducedForces(alpha, beta, 1.0);
+    Vector3d kj;
+    for(Vector3d const &f : m_WingForce) kj += f;    // N/q, body axes
+    computeInducedDrag(alpha, beta, 1.0);
+    Vector3d all;
+    for(Vector3d const &f : m_WingForce) all += f;   // N/q, body axes
+    m_PropCDiKJ      = S>0.0 ? kj.dot(winddir)/S : 0.0;
+    m_PropCDiTrefftz = S>0.0 ? all.dot(winddir)/S - m_PropCDiKJ : 0.0;
 }
 
 

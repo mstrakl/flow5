@@ -1299,6 +1299,12 @@ void TestCli::runPolarProps()
     QJsonObject const prop = point["propellers"].toArray().first().toObject();
     QCOMPARE(prop["thrust_N"].toDouble(), 4.0);
     QVERIFY(prop["induction_a"].toDouble()>0.0);
+    // CDi is flagged, and the wings' shares add up to the inviscid CL
+    QCOMPARE(r.json["propellers"].toObject()["cdi_valid"].toBool(true), false);
+    QCOMPARE(point["cdi_valid"].toBool(true), false);
+    double CLsum = 0.0;
+    for(QJsonValue const &w : point["wings"].toArray()) CLsum += w.toObject()["CL"].toDouble();
+    QVERIFY2(std::abs(CLsum-point["CL"].toDouble())<1.e-9, qPrintable(QString("sum of the wing CL %1, CL %2").arg(CLsum).arg(point["CL"].toDouble())));
 
     QStringList lines = QString::fromUtf8(fileBytes(strips)).split('\n', Qt::SkipEmptyParts);
     int const iCol = lines.at(0).split(',').indexOf("v_ratio");

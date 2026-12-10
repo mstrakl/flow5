@@ -177,6 +177,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         Vector3d propFieldPoint(int iPanel) const;
         void makePropFields(double alpha, double beta, double QInf);
         bool solvePropSlipstream(double alpha, double beta, double mass);
+        void computePropInducedForces(double alpha, double beta);
         void addPropToCpInputs(std::vector<Vector3d> &VInf, std::vector<Vector3d> &VLocal) const;
         void correctPropCp(double alpha, double beta, std::vector<double> &Cp) const;
         void addPropForces(double QInf, Vector3d const &CoG, Vector3d &Force, Vector3d &Moment) const;
@@ -247,6 +248,8 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         Vector3d m_DecVInf;                   /**< uniform onset velocity of the decambered solution, mesh frame */
         std::vector<Vector3d> const *m_pDecVVPW = nullptr; /**< vorton wake velocities added to the onset velocity, or nullptr */
         double m_DecAlpha = 0.0, m_DecBeta = 0.0, m_DecQInf = 1.0; /**< angles (deg) and speed of the force and strip computations */
+        double m_PropCDiTrefftz{0.0};                  /**< Trefftz plane induced drag coefficient, last slipstream solution */
+        double m_PropCDiKJ{0.0};                       /**< streamwise Kutta-Joukowski force coefficient of the slipstream velocities, last slipstream solution */
 
     private:
         static bool s_bViscInitTwist;

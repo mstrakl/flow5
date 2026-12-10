@@ -817,6 +817,23 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             }
             else ctx.warnings.append(QString("%1=%2: %3").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10).arg(QString::fromStdString(diskerr)));
             o["propellers"] = props;
+
+            // the share of each wing in the inviscid coefficients, referred to the polar's reference area and chord,
+            // to show where the slipstream acts
+            double const S = pPolar->referenceArea(), c = pPolar->referenceChordLength();   // m2, m
+            QJsonArray wings;
+            for(int iw=0; iw<pOpp->nWOpps() && S>0.0 && c>0.0; iw++)
+            {
+                AeroForces const &waf = pOpp->WOpp(iw).aeroForces();
+                QJsonObject w;
+                w["name"] = QString::fromStdString(pOpp->WOpp(iw).wingName());
+                w["CL"]  = ctx.num(waf.CL() *waf.refArea()/S, "wing CL");
+                w["CDi"] = ctx.num(waf.CDi()*waf.refArea()/S, "wing CDi");
+                w["Cmi"] = ctx.num(waf.Cmi()*waf.refArea()*waf.refChord()/S/c, "wing Cmi");
+                wings.append(w);
+            }
+            o["wings"] = wings;
+            o["cdi_valid"] = false;   // see r.json["propellers"]["cdi_note"]
         }
         bool bOut = pOpp->isOut();
         o["outside_foil_polar_range"] = bOut;
@@ -940,6 +957,10 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         p["file"] = QFileInfo(parsed.options.value("--props")).absoluteFilePath();
         p["count"] = int(viscExt.m_Props.size());
         p["forces_included"] = viscExt.m_bPropForces;
+        p["cdi_valid"] = false;
+        p["cdi_note"] = "with the slipstream, CDi is the Trefftz plane drag of the wake in the free stream plus the near-field "
+                        "Kutta-Joukowski force of the slipstream velocities (swirl recovery thrust); it is not a valid induced drag "
+                        "for performance, and CD inherits it. The split is in the log";
         p["model"] = "actuator disk, momentum theory, uniform loading, slipstream tube with free-vortex swirl; see meta/doc/viscous_extensions.md section 8";
         r.json["propellers"] = p;
     }

@@ -12,6 +12,7 @@ Requirements: Docker (or Podman) on a Linux host.
 ./docker/dev.sh run            # start the GUI from the container
 ./docker/dev.sh test           # build, then run the automated tests headless (tests/)
 TESTS=lib ./docker/dev.sh test # library tests only, as in CI (GUI tests run locally only)
+FLOW5_TEST_EVIS=/path/to/copy_of_EvisMk2_v0.43.fl5 TESTS=cli ./docker/dev.sh test # also runs the Evis-based CLI tests (skipped when unset)
 ./docker/dev.sh cli            # build flow5-cli (headless command line tool) -> build/release/flow5-cli/
 ./docker/dev.sh build debug    # separate debug tree        -> build/debug/
 ./docker/dev.sh run debug

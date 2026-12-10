@@ -18,6 +18,7 @@
 #   FLOW5_IMAGE=...        image name (default: flow5-build:latest)
 #   QT_QPA_PLATFORM=...    Qt platform for `run` (default: xcb, via XWayland on Wayland)
 #   TESTS="lib gui cli"    test programs for `test` (default: all; CI runs lib only)
+#   FLOW5_TEST_EVIS=<copy of EvisMk2_v0.43.fl5>   enables the Evis-based CLI tests (else skipped)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -99,6 +100,7 @@ case "$cmd" in
         ;;
     test)
         [[ -n "${TESTS:-}" ]] && EXTRA_ARGS+=(-e TESTS)
+        [[ -n "${FLOW5_TEST_EVIS:-}" ]] && EXTRA_ARGS+=(-e FLOW5_TEST_EVIS)
         run_in packaging/linux/test.sh "$(config_arg "${1:-}")"
         ;;
     cli)
