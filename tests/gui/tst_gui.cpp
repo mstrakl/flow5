@@ -140,6 +140,7 @@ class TestGui : public QObject
         void viscExtDlgRoundTripsOptions();
         void stripOverlayWithoutData();
         void stripOverlayScreenshots();
+        void mainFrameSaveLoadKeepsViscExtResults();
         void evisScreenshots();
 
     private:
@@ -746,6 +747,86 @@ void TestGui::stripOverlayScreenshots()
 
     pCtrls->setStripOverlay(0);
     pCtrls->m_bBubbleLines = false;
+}
+
+
+void TestGui::mainFrameSaveLoadKeepsViscExtResults()
+{
+    // MainFrame::saveProject / loadProjectFile (the loader runs in the FileIO thread): the polar's viscous extension
+    // options and the per-strip StripExt of a PlaneOpp survive, and the strip overlay still gets data. The StripExt
+    // values are SYNTHETIC (fillSyntheticStripExt), not a physical result
+    ViscExtOptions opts;
+    opts.m_bSweepCorrection = true;
+    opts.m_bCaptureBL       = true;
+    opts.m_bTailWake        = true;
+    opts.m_LESPCrit         = 0.35;
+    opts.m_NcritBand        = ViscExtOptions::NcritBandDLR;
+    opts.m_Tu_pct           = 0.5;
+    m_pT1Polar->setViscExt(opts);
+    QString const polarName = QString::fromStdString(m_pT1Polar->name());
+
+    PlaneOpp *pPOpp = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(m_pT1Polar->hasPOpp(Objects3d::POppAt(i))) pPOpp = Objects3d::POppAt(i);
+    QVERIFY(pPOpp);
+    fillSyntheticStripExt(pPOpp);
+    double const alpha_deg = pPOpp->alpha();
+    int const nWOpps = pPOpp->nWOpps();
+    std::vector<StripExt> saved;
+    for(int iw=0; iw<nWOpps; iw++) saved.push_back(pPOpp->WOpp(iw).m_SpanDistrib.m_Ext);
+    QVERIFY(!saved.at(0).isEmpty());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QString const path = dir.filePath("viscext_roundtrip.fl5");
+    QVERIFY(m_pMainFrame->saveProject(path));
+    QVERIFY(QFileInfo(path).size()>0);
+
+    MainFrame::s_bSaved = true;
+    m_pMainFrame->onNewProject();
+    QCOMPARE(Objects3d::nPOpps(), 0);
+    m_pMainFrame->loadProjectFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(Objects3d::nPOpps()>0 && m_pXPlane->m_pPlaneExplorer, 20000);
+    QTest::qWait(300);   // let handleIOResults finish in the GUI thread
+
+    PlanePolar *pPolar = nullptr;
+    for(int i=0; i<Objects3d::nPolars(); i++)
+        if(QString::fromStdString(Objects3d::planePolarAt(i)->name())==polarName) pPolar = Objects3d::planePolarAt(i);
+    QVERIFY2(pPolar, "the polar was not reloaded");
+    QVERIFY2(pPolar->viscExt()==opts, pPolar->viscExt().toString().c_str());
+
+    PlaneOpp *pLoaded = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(pPolar->hasPOpp(Objects3d::POppAt(i)) && std::abs(Objects3d::POppAt(i)->alpha()-alpha_deg)<1.e-6) pLoaded = Objects3d::POppAt(i);
+    QVERIFY2(pLoaded, "the operating point was not reloaded");
+    QCOMPARE(pLoaded->nWOpps(), nWOpps);
+    for(int iw=0; iw<nWOpps; iw++)
+    {
+        StripExt const &a = saved.at(iw);
+        StripExt const &b = pLoaded->WOpp(iw).m_SpanDistrib.m_Ext;
+        QVERIFY(!b.isEmpty());
+        QCOMPARE(b.size(), a.size());
+        for(int m=0; m<a.size(); m++)
+        {
+            QCOMPARE(b.m_Flags.at(m), a.m_Flags.at(m));
+            QVERIFY(std::abs(b.m_Sweep_deg.at(m)-a.m_Sweep_deg.at(m))<1.e-9);
+            QVERIFY(std::abs(b.m_LESP.at(m)-a.m_LESP.at(m))<1.e-9);
+            QVERIFY(std::abs(b.m_EtaT.at(m)-a.m_EtaT.at(m))<1.e-9);
+        }
+    }
+
+    // the overlay of the reloaded results still draws strips
+    PlaneXfl const *pPlane = dynamic_cast<PlaneXfl const*>(Objects3d::planeAt(0));
+    QVERIFY(pPlane);
+    for(QString const &name : {QString("Local sweep"), QString("LESP"), QString("eta_t")})
+    {
+        int const iVar = overlayIndex(name);
+        QVERIFY2(iVar>0, qPrintable("no overlay entry " + name));
+        QVector<float> vertices;
+        double lmin=0, lmax=0;
+        int const n = stripoverlay::makeColourMap(pPlane, pLoaded, stripoverlay::variables().at(iVar-1), vertices, lmin, lmax);
+        QVERIFY2(n>0 && !vertices.isEmpty(), qPrintable("overlay " + name + " has no strips after reload"));
+    }
 }
 
 
