@@ -91,6 +91,9 @@ namespace
              "scale the leading edge radius (thickness near the LE) by about f"},
             {"foil interpolate", "foil interpolate (<project.fl5> --foil-a A --foil-b B | <a.dat> <b.dat>) --frac f <targets>",
              "interpolate two foils: (1-f)*A + f*B, same node count required"},
+            {"foil surrogate", "foil surrogate <project.fl5> --foil <name> --re <Re> --alpha <start> <end> <step> [--ncrit n] [--xfoil] [--csv <file.csv>] [--force]",
+             "NeuralFoil surrogate polar (model 'medium', a fit of XFoil, not of experiments): Cl, Cd, Cm (c/4), XTr top/bot and the confidence 0..1 per alpha (deg), "
+             "free transition, default ncrit 9; the CST fit of the foil's nodes and its residuals are in 'cst_fit'; --xfoil adds flow5's XFoil results at the same angles (Cl_xfoil, ..., null where XFoil does not converge)"},
         };
         return list;
     }

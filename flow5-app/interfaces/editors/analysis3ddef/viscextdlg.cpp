@@ -281,6 +281,20 @@ void ViscExtDlg::setupLayout()
             pElasticBox->setLayout(pLayout);
         }
 
+        // item 13
+        QGroupBox *pSurrogateBox = new QGroupBox(tr("Polar surrogate"));
+        {
+            QVBoxLayout *pLayout = new QVBoxLayout;
+            m_pchSurrogate = new QCheckBox(tr("Use the NeuralFoil surrogate where XFoil does not converge (on-the-fly analyses)"));
+            m_pchSurrogate->setToolTip(tr("<p>With XFoil on the fly, a strip where XFoil does not converge gets its drag and transition "
+                                          "from the NeuralFoil neural network instead of discarding the operating point. "
+                                          "NeuralFoil is a fit of XFoil (a few percent off XFoil, weakest at transitional Reynolds numbers), not of experiments. "
+                                          "The strips are flagged, listed in the log with the values and the network's confidence; "
+                                          "results with a confidence below 0.5 are refused.</p>") + offNote);
+            pLayout->addWidget(m_pchSurrogate);
+            pSurrogateBox->setLayout(pLayout);
+        }
+
         m_pButtonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
         {
             m_pButtonBox->button(QDialogButtonBox::RestoreDefaults)->setToolTip(tr("All extensions off: upstream flow5 behaviour"));
@@ -297,6 +311,7 @@ void ViscExtDlg::setupLayout()
         pMainLayout->addWidget(pPropBox);
         pMainLayout->addWidget(pBodyBox);
         pMainLayout->addWidget(pElasticBox);
+        pMainLayout->addWidget(pSurrogateBox);
         pMainLayout->addStretch();
         pMainLayout->addWidget(m_pButtonBox);
     }
@@ -330,6 +345,7 @@ ViscExtOptions ViscExtDlg::options() const
     if(!readProps(opts.m_Props, err)) opts.m_Props.clear(); // accept() refuses an invalid table
     opts.m_bAeroelastic      = m_pchElastic->isChecked();
     opts.m_Elastic           = m_Elastic;
+    opts.m_bSurrogateFallback = m_pchSurrogate->isChecked();
     return opts;
 }
 
@@ -354,6 +370,7 @@ void ViscExtDlg::setOptions(ViscExtOptions const &opts)
     m_pchElastic->setChecked(opts.m_bAeroelastic);
     m_Elastic = opts.m_Elastic;
     m_pleElasticFile->setText(QString::fromStdString(opts.m_Elastic.m_FilePath));
+    m_pchSurrogate->setChecked(opts.m_bSurrogateFallback);
     onEnableControls();
 }
 

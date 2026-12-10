@@ -95,6 +95,7 @@ class ViscExtDlg : public QDialog
         QCheckBox *m_pchStallDiag;
         QDoubleSpinBox *m_pdsbLESPCrit;
         QCheckBox *m_pchBodyBL;
+        QCheckBox *m_pchSurrogate;
         QCheckBox *m_pchNcritBand;
         QComboBox *m_pcbTuPreset;
         QDoubleSpinBox *m_pdsbTu;

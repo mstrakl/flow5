@@ -858,6 +858,21 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             o["wings"] = wings;
             o["cdi_valid"] = false;   // see r.json["propellers"]["cdi_note"]
         }
+        if(viscExt.m_bSurrogateFallback)
+        {
+            // item 13: strips whose Cd and XTr come from the NeuralFoil surrogate (XFoil on the fly did not converge)
+            int nSurrogate = 0;
+            for(int iw=0; iw<pOpp->nWOpps(); iw++)
+            {
+                StripExt const &ext = pOpp->WOpp(iw).m_SpanDistrib.m_Ext;
+                for(int m=0; m<ext.size(); m++)
+                    if(ext.hasFlag(m, StripExt::Surrogate)) nSurrogate++;
+            }
+            o["surrogate_strips"] = nSurrogate;
+            if(nSurrogate>0)
+                ctx.warnings.append(QString("%1=%2: %3 strips from the NeuralFoil surrogate, XFoil did not converge there (see the log)")
+                                    .arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10).arg(nSurrogate));
+        }
         bool bOut = pOpp->isOut();
         o["outside_foil_polar_range"] = bOut;
         if(bOut)

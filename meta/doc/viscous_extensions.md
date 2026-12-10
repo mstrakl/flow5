@@ -30,6 +30,7 @@ The options are application settings, not part of the analysis definition.
 | `prop_forces` | bool | 0 | 8 Propeller slipstream, add thrust and torque to the forces |
 | `bodybl_xtr` | number 0 to 1 | 0 | 9 Body BL: forced transition x/L, 0 = Michel's criterion |
 | `elastic` | bool; needs the structure file (`--elastic <file.json>`, which also turns it on) | 0 | 15 Static aeroelastic twist |
+| `surrogate` | bool | 0 | 13 Polar surrogate: NeuralFoil where XFoil on the fly does not converge |
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
 
@@ -42,7 +43,7 @@ The extensions add per-strip results to the span distributions of the operating 
 `StripExt` in `flow5-lib/api/viscext.h`): local sweep (deg), Reynolds number normal to the quarter-chord line,
 2D lift slope dCl/dalpha (1/deg), leading edge suction parameter LESP, tail dynamic pressure ratio eta_t, decambering angles
 delta1 and delta2 (deg), and a bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected,
-16 BL captured, 32 small Cl margin, 64 decambered).
+16 BL captured, 32 small Cl margin, 64 decambered, 128 surrogate used).
 
 - They are **run-time only, not saved** with the operating points: a reloaded project has none.
 - GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*,
@@ -801,6 +802,97 @@ roughness; Reynolds number from the polar's viscosity and the point's speed; the
 vs Blasius 0.664/sqrt(Re_x) within 2 %, turbulent Cf vs 0.0592 Re_x^-0.2 within 10 %; prolate spheroid l/d = 5, Re = 1.5e7,
 frontal-area drag within a band around Hoerner's flat-plate x form-factor estimate; invalid input refused; option off:
 no result on the operating points.
+
+## 13 Polar surrogate (fallback)
+
+**What.** A C++ port of NeuralFoil v0.3 (P. D. Sharpe, R. J. Hansman, "NeuralFoil: an airfoil aerodynamics analysis
+tool using physics-informed machine learning", arXiv 2503.16323; <https://github.com/peterdsharpe/NeuralFoil>), a neural
+network trained on XFoil runs that gives Cl, Cd, Cm, the transition positions and an *analysis confidence* (0..1) from
+the foil's CST (Kulfan) parameters, alpha, Re and Ncrit. Used as a **fallback**: with XFoil on the fly, a strip where
+XFoil does not converge gets its Cd and XTr from the surrogate instead of the whole operating point being discarded.
+No Python at run time; the weights are compiled in.
+
+| Part | File | Notes |
+|---|---|---|
+| Inference, CST fit, Cl solver | `flow5-lib/api/neuralfoil.h`, `objects2d/analysis2d/neuralfoil.cpp` | ports `get_aero_from_kulfan_parameters`, `get_aero_from_airfoil` (NeuralFoil) and `Airfoil.normalize`, `get_kulfan_parameters(method="least_squares")` (AeroSandbox 4.2) |
+| Weights | `objects2d/analysis2d/neuralfoil_weights.cpp` (generated, 435 kB source) | model **"medium"**: 25 inputs, 4 hidden layers of 64, swish activation, 198 outputs; 27 014 float32 parameters; generator `scripts/neuralfoil_export_weights.py` |
+| Python reference | `tests/data/neuralfoil/` | 4 foils x 17 cases of the original NeuralFoil 0.3.3, `scripts/neuralfoil_reference.py` |
+
+**Model.** Inputs: 8 upper and 8 lower CST weights, LE modification weight, 50 x TE thickness, sin(2 alpha),
+cos(alpha), 1 - cos^2(alpha), (ln Re - 12.5)/3.5, (Ncrit - 9)/4.5, xtr_top, xtr_bot. Dense layers with swish
+x/(1+e^-x). The network is evaluated on the foil and on its mirror image at -alpha and the two results are averaged
+(symmetry embedding: a symmetric foil gives Cl(0) = 0 and Cl(-a) = -Cl(a) exactly). The confidence logit is reduced by
+the squared Mahalanobis distance of the inputs from the training data / 50, then passed through a sigmoid.
+Cl = y1/2, Cd = exp(2 (y2 - 2)), Cm = y3/20 (quarter chord), XTr clipped to [0, 1]. The foil's nodes are normalised
+(LE = farthest point from the TE midpoint, chord 1, TE on the x axis); alpha, Re and Cm are corrected back as NeuralFoil does.
+
+**Accuracy (NeuralFoil README, test set, vs XFoil, mean absolute error)**: "medium": Cl 0.020, ln(Cd) 0.039 (about
+4 % on Cd), Cm 0.003, XTr 0.020. It is a fit **of XFoil**: it inherits XFoil's low-Re biases (laminar bubbles, stall)
+and is weakest at transitional Reynolds numbers; treat its values as XFoil-equivalent, not as truth.
+
+**Where it is used.** `PlaneTask::computeSurfaceDragOTF` (XFoil on the fly), after XFoil and its BL-initialised retry:
+for each strip and each of its two foils (left A / right B) where XFoil did not converge, the surrogate is solved for
+the strip's Cl (`neuralfoil::solveCl`: rising crossing of Cl(alpha) on a 0.5 deg grid from -20 to 25 deg nearest the
+zero-lift angle, bisection), at the strip's (sweep-corrected) Re, the polar's Ncrit and forced transitions. The foil
+geometry includes the flap deflection. Its Cd, XTrTop, XTrBot replace XFoil's; the strip is then blended between its
+two foils as upstream. Interpolated polars (polar mesh lookups) and LLT are not changed.
+
+**Never silent.**
+- refused (strip stays unconverged, point discarded as upstream) when the CST fit fails, when the surrogate's Cl range
+  does not contain the strip's Cl (|Cl_surrogate - Cl| > 1e-3), or when the confidence is < **0.5**;
+- each strip is logged with foil side, Cl, Re, alpha, Cd, XTr, Cm and confidence ("SURROGATE used" / "surrogate refused");
+  the CST fit residual is logged once per foil;
+- flag `StripExt::Surrogate` = **128**, `StripExt::m_SurrogateConfidence` (lowest of the strip's foils that used it);
+- CLI `run-polar --ext surrogate=1`: each point has `"surrogate_strips": n` and a warning when n > 0; `--strip-csv`
+  has the column `surrogate_conf` (empty when the extension is off, 0 on strips without surrogate).
+
+**Option**: key `surrogate` (bool, default 0); GUI *Viscous extensions...* group *Polar surrogate*. With 0, upstream
+behaviour bit for bit (on the first unconverged point of a foil the retry loop stops and the point is discarded).
+With 1, all unconverged points of both foils are retried with XFoil before the surrogate is tried.
+
+**CLI comparison command**: `flow5-cli foil surrogate <project.fl5> --foil <name> --re <Re> --alpha <start> <end> <step>
+[--ncrit n] [--xfoil] [--csv file]`: surrogate Cl, Cd, Cm, XTr and confidence per angle (free transition), the CST fit
+(weights, residuals) in `cst_fit`; `--xfoil` adds flow5's XFoil (`XFoilTask`, type 1 polar) at the same angles.
+
+| Assumption | Value | Cost if wrong |
+|---|---|---|
+| Confidence threshold | 0.5. ASSUMPTION: not given by the authors; midpoint of the sigmoid | refusals too many/few |
+| Cl check tolerance | 1e-3, below the model's Cl MAE 0.02 | none in practice (bisection reaches 1e-12) |
+| Attached branch | the rising Cl(alpha) crossing nearest the zero-lift angle | a post-stall strip gets a pre-stall Cd |
+| Nodes with x/c < 0 after normalisation | taken at x/c = 0 (AeroSandbox gives NaN) and counted in the log | small fit error |
+| Model size | "medium" (27k parameters) | larger models are more accurate (xxxlarge Cl MAE 0.012), 3-20x larger source |
+
+**Licence / attribution.** NeuralFoil: MIT licence, Copyright (c) 2023 Peter Sharpe; the licence text is in
+`neuralfoil_weights.cpp`. AeroSandbox (CST fit, normalisation), same author, MIT. The binary packages contain the
+weights: the MIT notice must ship with them; the packaging scripts do not yet add a third-party notices file (open).
+
+**Validation.**
+- Port vs the original NeuralFoil 0.3.3 (`tests/lib` `neuralFoilMatchesReference`, 4 foils x 17 cases): CST weights within
+  1e-14 (test tolerance 1e-9), Cl, Cd, Cm, XTr within 4e-12 relative, confidence within 2.3e-7 relative (tolerance 1e-6).
+- CST fit residual (chord fractions): NACA 2412 (399 points) rms 3.9e-5, max 1.9e-4; SD7003 (61 points) rms 1.3e-4,
+  max 5.5e-4; E387 (61 points) rms 2.7e-4, max 1.9e-3; SD7003 / E387 repanelled to 160 nodes rms 1.1e-4 / 9.0e-5.
+- Symmetric foil (NACA 0012): Cl(0) = 0 and Cl(-a) = -Cl(a) within 1e-12 (`neuralFoilSymmetry`).
+- Surrogate and flow5's XFoil vs UIUC LSAT data (`foil surrogate --xfoil`, alpha -4..12 deg, Ncrit 9, foils repanelled
+  to 160 nodes; RMS over the upward alpha sweep of the data; `results/overnight/item13/`):
+
+| Foil | Re | Cl RMS surrogate | Cl RMS XFoil | Cd RMS surrogate | Cd RMS XFoil | surrogate - XFoil: Cl RMS / max, Cd rms / max |
+|---|---|---|---|---|---|---|
+| SD7003 | 1e5 | 0.061 | 0.051 | 0.0025 | 0.0020 | 0.036 / 0.18, 11 % / 58 % |
+| SD7003 | 2e5 | 0.100 | 0.094 | 0.0012 | 0.0014 | 0.012 / 0.04, 4 % / 9 % |
+| E387 | 1e5 | 0.081 | 0.073 | 0.0057 | 0.0057 | 0.018 / 0.04, 5 % / 16 % |
+| E387 | 2e5 | 0.050 | 0.048 | 0.0024 | 0.0026 | 0.010 / 0.02, 4 % / 12 % |
+
+  The surrogate follows XFoil, including XFoil's errors against the experiment (Clmax, the E387 bubble drag at 1e5); the
+  largest surrogate-XFoil differences are near Clmax at Re 1e5 (SD7003 stall at 11.5-12 deg).
+- Fallback (`surrogateFallbackOnTheFly`, fixture plane at 2 m/s, alpha 2-14 deg): points converged without the
+  surrogate are bit-identical with it; a point discarded without it is recovered with flagged strips, confidence >= 0.5.
+- Evis Mk2 0.41, clone of T2 with XFoil on the fly and Ncrit 11.18 (the high band of Tu = calm, item 3), alpha 4 and 8 deg:
+  without the surrogate alpha 8 is discarded (3 elevator tip strips, Re 5.6e4-6.5e4, unconverged); with it the point is
+  kept: 2 of the strips converge in the XFoil retry that upstream skips after the first failure, the outermost strip
+  (y = -0.212 m, Cl = -0.063, Re = 55 954) gets Cd = 0.0280 from the surrogate (confidence 0.97). CL 1.1305, CD 0.1003
+  (Ncrit 9: CD 0.0985). Alpha 4 is bit-identical with and without.
+- Option off: CLI run-polar CSV byte-identical to feature/cli without this item (commit 9abb2a3): T2 interpolated alpha
+  -4..14 deg, and the on-the-fly clone at alpha 4, 8 (8 discarded in both).
 
 ## 15 Static aeroelastic twist
 

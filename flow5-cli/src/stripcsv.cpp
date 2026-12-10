@@ -106,6 +106,7 @@ namespace
             {"flags",      [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_Flags, m);}},   // StripExt::StripFlag bitmask
             {"elastic_twist_deg", [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_ElasticTwist_deg, m);}},   // item 15, nose up > 0
             {"bend_defl_m",       [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_BendDefl_m, m);}},         // item 15, up > 0
+            {"surrogate_conf", [](SpanDistribs const &sd, int m) {return cell(sd.m_Ext.m_SurrogateConfidence, m);}},   // item 13, 0 = surrogate not used
             // item 4, BL capture: x/c; -1 = no separation/reattachment/closed bubble; empty if not captured
             {"xtr_top",        [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.xTrTop;});}},
             {"xsep_top",       [](SpanDistribs const &sd, int m) {return blCell(sd, m, [](StripBL const &bl) {return bl.xSepTop;});}},

@@ -399,6 +399,7 @@ class TestCli : public QObject
         void foilNormalizeScaledFoil();
         void foilTEGapAndLE();
         void foilInterpolate();
+        void foilSurrogate();
         void foilReplaceReportsPlanes();
         void foilRefusals();
 };
@@ -548,7 +549,7 @@ void TestCli::usageErrors()
 
     CliRun r = runCli({"--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
-    QCOMPARE(r.json["commands"].toArray().size(), 7+10);   // info, plane get/put, polar get/put, run-polar, modes, and the 10 foil commands
+    QCOMPARE(r.json["commands"].toArray().size(), 7+11);   // info, plane get/put, polar get/put, run-polar, modes, and the 11 foil commands
     r = runCli({"foil", "flap", "--help"});
     QCOMPARE(r.code, cli::EXIT_SUCCEEDED);
     QCOMPARE(r.json["commands"].toArray().size(), 1);
@@ -1362,7 +1363,7 @@ void TestCli::runPolarExtAndStripCsv()
     QStringList const header = cli::stripCsvHeader("alpha_deg");
     QCOMPARE(lines.at(0), header.join(','));
     QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
-                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,elastic_twist_deg,bend_defl_m,"
+                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,elastic_twist_deg,bend_defl_m,surrogate_conf,"
                                   "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te,"
                                   "decamber1_deg,decamber2_deg"));
     QCOMPARE(lines.size(), 1 + 2*nStrips);
@@ -2039,6 +2040,39 @@ void TestCli::foilInterpolate()
     r = runCli({"foil", "interpolate", coarse, fine, "--frac", "0.5", "-o", path("i2.dat")});
     QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
     QVERIFY(std::fabs(foilOf(r)["max_camber_frac_chord"].toDouble()-0.01)<1.e-3);
+}
+
+
+void TestCli::foilSurrogate()
+{
+    // NeuralFoil surrogate polar of NACA 2412 at Re 2e5, with flow5's XFoil at the same angles
+    QString const csv = path("sur.csv");
+    CliRun r = runCli({"foil", "surrogate", m_project, "--foil", "NACA 2412", "--re", "2e5", "--alpha", "-2", "6", "2", "--xfoil", "--csv", csv});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonArray const res = r.json["results"].toArray();
+    QCOMPARE(res.size(), 5);
+    double clPrev = -1.0;
+    for(QJsonValue const &v : res)
+    {
+        QJsonObject const o = v.toObject();
+        QVERIFY(o["Cl"].toDouble()>clPrev);   // attached flow: Cl rises with alpha
+        clPrev = o["Cl"].toDouble();
+        QVERIFY(o["Cd"].toDouble()>0.003 && o["Cd"].toDouble()<0.05);
+        QVERIFY(o["confidence"].toDouble()>=0.0 && o["confidence"].toDouble()<=1.0);
+        // the surrogate is a fit of XFoil: a few percent of XFoil where it converges (NeuralFoil README: Cl MAE 0.02)
+        if(!o["Cl_xfoil"].isNull()) QVERIFY2(std::fabs(o["Cl"].toDouble()-o["Cl_xfoil"].toDouble())<0.1, qPrintable(QString::number(o["alpha_deg"].toDouble())));
+    }
+    QVERIFY(r.json["cst_fit"].toObject()["rms_residual"].toDouble()<1.0e-3);
+    QStringList const lines = QString::fromUtf8(fileBytes(csv)).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(lines.size(), 6);
+    QCOMPARE(lines.at(0), QString("alpha_deg,Cl,Cd,Cm,XTrTop,XTrBot,confidence,Cl_xfoil,Cd_xfoil,Cm_xfoil,XTrTop_xfoil,XTrBot_xfoil"));
+
+    QCOMPARE(runCli({"foil", "surrogate", m_project, "--foil", "NACA 2412", "--re", "2e5"}).code, cli::EXIT_USAGE);   // no --alpha
+    QCOMPARE(runCli({"foil", "surrogate", m_project, "--foil", "NACA 2412", "--re", "0", "--alpha", "0", "0", "0"}).code, cli::EXIT_USAGE);
+    QCOMPARE(runCli({"foil", "surrogate", m_project, "--foil", "NACA 2412", "--re", "2e5", "--alpha", "4", "0", "1"}).code, cli::EXIT_USAGE);
+    r = runCli({"foil", "surrogate", m_project, "--foil", "none", "--re", "2e5", "--alpha", "0", "0", "0"});
+    QCOMPARE(r.code, cli::EXIT_FAILED);
+    QVERIFY(r.json["error"].toString().contains("not found"));
 }
 
 

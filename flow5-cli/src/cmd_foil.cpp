@@ -52,6 +52,8 @@
 #include <api/plane.h>
 #include <api/wingxfl.h>
 #include <api/geom_params.h>
+#include <api/neuralfoil.h>
+#include <api/xfoiltask.h>
 #include <xfoil.h>
 
 #include "cli_common.h"
@@ -712,6 +714,198 @@ namespace
 
     // ---------------------------------------------------------------- commands without a single source
 
+    constexpr double SURROGATE_RE_MIN    = 1.0e3;   /**< Reynolds number bounds of the command; NeuralFoil's training Re is log-normal, 10^(5.5 +- 1.5) */
+    constexpr double SURROGATE_RE_MAX    = 1.0e9;
+    constexpr double SURROGATE_NCRIT_MAX = 20.0;    /**< NeuralFoil's training Ncrit is uniform in [0, 18] */
+    constexpr int    SURROGATE_POINTS_MAX = 2000;   /**< alpha points per call */
+    constexpr double SURROGATE_RANGE_EPS = 1.0e-9;  /**< relative tolerance to include the end angle of the range */
+
+    /** "foil surrogate": the NeuralFoil surrogate polar of a foil of a project (viscous extensions, item 13) */
+    Result cmdSurrogate(QStringList const &args, Context &ctx)
+    {
+        // --alpha takes three values, which may be negative: taken out before parseArgs
+        QStringList rest, alphaArgs;
+        for(int i=0; i<args.size(); i++)
+        {
+            if(args.at(i)!="--alpha")
+            {
+                rest.append(args.at(i));
+                continue;
+            }
+            if(!alphaArgs.isEmpty()) return usageError("foil surrogate: option --alpha given more than once");
+            if(i+3>=args.size()) return usageError("foil surrogate: option --alpha needs three values (expected: --alpha <start> <end> <step>, in degrees)");
+            alphaArgs = args.mid(i+1, 3);
+            i += 3;
+        }
+
+        ParsedArgs p;
+        QString err = parseArgs(rest, {"--foil", "--re", "--ncrit", "--csv"}, {"--force", "--xfoil"}, p);
+        if(err.isEmpty()) err = checkPositionals(p, 1, "<project.fl5>");
+        if(err.isEmpty()) err = requireOption(p, "--foil", "<foil name>");
+        if(err.isEmpty()) err = requireOption(p, "--re", "<Reynolds number>");
+        if(err.isEmpty() && alphaArgs.isEmpty()) err = "missing --alpha <start> <end> <step> (degrees)";
+        if(err.isEmpty() && !isProjectPath(p.positionals.first())) err = QString("expected a project (.fl5), found '%1'").arg(p.positionals.first());
+        double Re = 0.0, nCrit = 9.0;
+        bool bGiven = false;
+        if(err.isEmpty()) err = readNumber(p, "--re", SURROGATE_RE_MIN, SURROGATE_RE_MAX, Re, bGiven);
+        if(err.isEmpty()) err = readNumber(p, "--ncrit", 0.0, SURROGATE_NCRIT_MAX, nCrit, bGiven);
+        double a[3] = {0.0, 0.0, 0.0};
+        for(int i=0; i<3 && err.isEmpty(); i++)
+        {
+            bool bOk = false;
+            a[i] = alphaArgs.at(i).toDouble(&bOk);
+            if(!bOk || !std::isfinite(a[i])) err = QString("--alpha: '%1' is not a finite number").arg(alphaArgs.at(i));
+        }
+        if(err.isEmpty() && a[1]<a[0]) err = QString("--alpha: end %1 is below start %2").arg(a[1]).arg(a[0]);
+        if(err.isEmpty() && a[1]>a[0] && a[2]<=0.0) err = QString("--alpha: the step must be positive, found %1").arg(a[2]);
+        if(!err.isEmpty()) return usageError("foil surrogate: "+err);
+
+        std::vector<double> alphas;
+        if(a[1]==a[0]) alphas.push_back(a[0]);
+        else
+        {
+            double const dn = (a[1]-a[0])/a[2];
+            if(dn>=double(SURROGATE_POINTS_MAX)) return usageError(QString("foil surrogate: --alpha gives more than %1 points").arg(SURROGATE_POINTS_MAX));
+            int const n = int(std::floor(dn*(1.0+SURROGATE_RANGE_EPS)))+1;
+            for(int i=0; i<n; i++) alphas.push_back(a[0]+double(i)*a[2]);
+        }
+
+        QString const csvPath = p.options.value("--csv");
+        if(!csvPath.isEmpty())
+        {
+            if(sameFile(p.positionals.first(), csvPath)) return fail(QString("the output file %1 is the project file").arg(csvPath));
+            if(QFileInfo::exists(csvPath) && !p.hasFlag("--force")) return fail(QString("the output file %1 exists; use --force to overwrite it").arg(csvPath));
+        }
+
+        ObjectGuard guard;
+        err = loadProjectFile(p.positionals.first());
+        if(!err.isEmpty()) return fail(err);
+        Foil const *pFoil = Objects2d::foil(p.options.value("--foil").toStdString());
+        if(!pFoil)
+        {
+            QStringList names;
+            for(std::string const &n : Objects2d::foilNames()) names.append(QString::fromStdString(n));
+            return fail(QString("foil '%1' not found in %2; available foils: %3").arg(p.options.value("--foil"), p.positionals.first(), names.isEmpty() ? QString("none") : names.join(", ")));
+        }
+
+        neuralfoil::FoilFit const fit = neuralfoil::fitFoil(*pFoil);
+        if(!fit.bValid) return fail(QString("foil '%1': %2").arg(p.options.value("--foil"), QString::fromStdString(fit.error)));
+        if(fit.nClampedX>0)
+            ctx.warnings.append(QString("CST fit: %1 points with x/c < 0 after normalisation were taken at x/c = 0").arg(fit.nClampedX));
+
+        QJsonObject fitJson;
+        fitJson["points"] = fit.nPoints;
+        fitJson["rms_residual"] = ctx.num(fit.rmsResidual, "CST fit RMS residual");
+        fitJson["max_residual"] = ctx.num(fit.maxResidual, "CST fit max residual");
+        fitJson["delta_alpha_deg"] = ctx.num(fit.deltaAlpha_deg, "normalisation rotation");
+        fitJson["scale"] = ctx.num(fit.scale, "normalisation scale");
+        QJsonArray up, lo;
+        for(int i=0; i<neuralfoil::s_NWeights; i++)
+        {
+            up.append(ctx.num(fit.kulfan.upper.at(i), "CST upper weight"));
+            lo.append(ctx.num(fit.kulfan.lower.at(i), "CST lower weight"));
+        }
+        fitJson["upper_weights"] = up;
+        fitJson["lower_weights"] = lo;
+        fitJson["le_weight"] = ctx.num(fit.kulfan.leWeight, "CST LE weight");
+        fitJson["te_thickness"] = ctx.num(fit.kulfan.teThickness, "CST TE thickness");
+
+        // --xfoil: the same angles with flow5's XFoil (XFoilTask, type 1 polar, as the foil analysis of the GUI) for comparison
+        bool const bXFoil = p.hasFlag("--xfoil");
+        Polar xfPolar;
+        if(bXFoil)
+        {
+            Foil foil;
+            foil.copy(pFoil, true);
+            foil.applyBase();
+            xfPolar.setType(xfl::T1POLAR);
+            xfPolar.setReType(1);
+            xfPolar.setMaType(1);
+            xfPolar.setMach(0.0);
+            xfPolar.setReynolds(Re);
+            xfPolar.setNCrit(nCrit);
+            xfPolar.setXTripTop(1.0);
+            xfPolar.setXTripBot(1.0);
+            auto pTask = std::make_unique<XFoilTask>();   // on the heap: the XFoil instance is several MB, too large for the stack
+            if(!pTask->initialize(foil, &xfPolar, false)) return fail(QString("foil '%1': XFoil initialisation failed").arg(p.options.value("--foil")));
+            pTask->setAlphaRange(alphas.front(), alphas.back(), alphas.size()>1 ? a[2] : 1.0);
+            pTask->run();
+        }
+        auto xfoilPoint = [&xfPolar](double alpha) -> int
+        {
+            constexpr double ALPHA_MATCH_TOL = 1.0e-6;   // deg
+            for(int i=0; i<xfPolar.dataSize(); i++) if(std::abs(xfPolar.m_Alpha.at(i)-alpha)<ALPHA_MATCH_TOL) return i;
+            return -1;
+        };
+        int nXFoilMissing = 0;
+
+        QStringList csv;
+        csv << QString("alpha_deg,Cl,Cd,Cm,XTrTop,XTrBot,confidence") + (bXFoil ? ",Cl_xfoil,Cd_xfoil,Cm_xfoil,XTrTop_xfoil,XTrBot_xfoil" : "");
+        QJsonArray results;
+        int nLow = 0;
+        for(double alpha : alphas)
+        {
+            neuralfoil::Aero const r = neuralfoil::evaluate(fit, alpha, Re, nCrit, 1.0, 1.0);
+            QString const what = QString("alpha=%1").arg(alpha);
+            QJsonObject o;
+            o["alpha_deg"]  = alpha;
+            o["Cl"]         = ctx.num(r.Cl, what+": Cl");
+            o["Cd"]         = ctx.num(r.Cd, what+": Cd");
+            o["Cm"]         = ctx.num(r.Cm, what+": Cm");
+            o["XTrTop"]     = ctx.num(r.xTrTop, what+": XTrTop");
+            o["XTrBot"]     = ctx.num(r.xTrBot, what+": XTrBot");
+            o["confidence"] = ctx.num(r.confidence, what+": confidence");
+            if(r.confidence<neuralfoil::s_ConfidenceMin) nLow++;
+            auto num = [](double v) {return std::isfinite(v) ? QString::number(v, 'g', 17) : QString();};
+            QStringList row({num(alpha), num(r.Cl), num(r.Cd), num(r.Cm), num(r.xTrTop), num(r.xTrBot), num(r.confidence)});
+            if(bXFoil)
+            {
+                int const ix = xfoilPoint(alpha);
+                if(ix>=0)
+                {
+                    o["Cl_xfoil"] = ctx.num(xfPolar.m_Cl.at(ix), what+": Cl_xfoil");
+                    o["Cd_xfoil"] = ctx.num(xfPolar.m_Cd.at(ix), what+": Cd_xfoil");
+                    o["Cm_xfoil"] = ctx.num(xfPolar.m_Cm.at(ix), what+": Cm_xfoil");
+                    row << num(xfPolar.m_Cl.at(ix)) << num(xfPolar.m_Cd.at(ix)) << num(xfPolar.m_Cm.at(ix)) << num(xfPolar.m_XTrTop.at(ix)) << num(xfPolar.m_XTrBot.at(ix));
+                }
+                else
+                {
+                    o["Cl_xfoil"] = QJsonValue(QJsonValue::Null);   // XFoil did not converge
+                    row << "" << "" << "" << "" << "";
+                    nXFoilMissing++;
+                }
+            }
+            results.append(o);
+            csv << row.join(',');
+            ctx.err << QString("alpha=%1  Cl=%2  Cd=%3  Cm=%4  XTrTop=%5  XTrBot=%6  confidence=%7\n")
+                       .arg(alpha, 7, 'f', 2).arg(r.Cl, 8, 'f', 4).arg(r.Cd, 8, 'f', 5).arg(r.Cm, 8, 'f', 4)
+                       .arg(r.xTrTop, 6, 'f', 3).arg(r.xTrBot, 6, 'f', 3).arg(r.confidence, 6, 'f', 3);
+        }
+        if(nXFoilMissing>0)
+            ctx.warnings.append(QString("XFoil did not converge at %1 of %2 angles (null Cl_xfoil, empty CSV cells)").arg(nXFoilMissing).arg(alphas.size()));
+        if(nLow>0)
+            ctx.warnings.append(QString("%1 of %2 points have a confidence below %3: the surrogate is unreliable there (run-polar --ext surrogate=1 would refuse them)")
+                                .arg(nLow).arg(alphas.size()).arg(neuralfoil::s_ConfidenceMin));
+
+        Result r;
+        r.json["foil"] = p.options.value("--foil");
+        r.json["model"] = QString("NeuralFoil %1 (Sharpe and Hansman, arXiv 2503.16323; MIT licence)").arg(neuralfoil::modelName());
+        r.json["Re"] = Re;
+        r.json["ncrit"] = nCrit;
+        r.json["cst_fit"] = fitJson;
+        r.json["confidence_min"] = neuralfoil::s_ConfidenceMin;
+        r.json["results"] = results;
+        r.json["conventions"] = "alpha in degrees; Cm about the quarter chord, nose up positive; XTr x/c; confidence 0..1 (NeuralFoil analysis_confidence); "
+                                "a surrogate of XFoil, not of experiments; CST fit residuals in chord fractions";
+        if(!csvPath.isEmpty())
+        {
+            QString werr;
+            if(!writeFileAtomic(csvPath, (csv.join('\n')+'\n').toUtf8(), werr)) return fail(werr);
+            r.json["csv"] = QFileInfo(csvPath).absoluteFilePath();
+        }
+        return r;
+    }
+
     /** "foil get": exports a foil of a project to a .dat file */
     Result cmdGet(QStringList const &args, Context &ctx)
     {
@@ -874,7 +1068,7 @@ namespace
 
 QStringList cli::foilSubcommands()
 {
-    return {"get", "import", "naca", "flap", "repanel", "normalize", "set", "tegap", "le", "interpolate"};
+    return {"get", "import", "naca", "flap", "repanel", "normalize", "set", "tegap", "le", "interpolate", "surrogate"};
 }
 
 
@@ -884,6 +1078,7 @@ cli::Result cli::cmdFoil(QString const &sub, QStringList const &args, Context &c
     if(sub=="import")      return cmdImport(args, ctx);
     if(sub=="naca")        return cmdNaca(args, ctx);
     if(sub=="interpolate") return cmdInterpolate(args, ctx);
+    if(sub=="surrogate")   return cmdSurrogate(args, ctx);
 
     OneSourceCommand c;
     if     (sub=="flap")      c = flapCommand();

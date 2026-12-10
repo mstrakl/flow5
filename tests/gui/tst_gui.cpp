@@ -474,6 +474,7 @@ void TestGui::viscExtDlgRoundTripsOptions()
     opts.m_NcritBand         = ViscExtOptions::NcritBandDLR;
     opts.m_Tu_pct            = 0.5;   // the "thermal" preset
     opts.m_BodyBLXtr         = 0.35;
+    opts.m_bSurrogateFallback = true;
 
     // static -> widgets -> static
     ViscExtDlg::applyOptions(opts);
@@ -485,7 +486,7 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QVERIFY2(dlg.options()==opts, dlg.options().toString().c_str());
         int nChecked = 0;
         for(QCheckBox const *pch : dlg.findChildren<QCheckBox*>()) if(pch->isChecked()) nChecked++;
-        QCOMPARE(nChecked, 7);
+        QCOMPARE(nChecked, 8);
         QList<double> spinValues;
         for(QDoubleSpinBox const *pdsb : dlg.findChildren<QDoubleSpinBox*>()) spinValues.append(pdsb->value());
         QCOMPARE(spinValues.count(0.35), 2);   // LESP_crit and the body BL forced transition x/L

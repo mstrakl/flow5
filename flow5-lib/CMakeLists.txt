@@ -152,6 +152,7 @@ add_library(flow5-lib SHARED
     api/vector3d.h
     api/stalldiag.h
     api/viscext.h
+    api/neuralfoil.h
     api/vortex.h
     api/vorton.h
     api/wingopp.h
@@ -194,6 +195,8 @@ add_library(flow5-lib SHARED
     math/sgsmooth.cpp
     objects2d/analysis2d/stream2d.cpp
     objects2d/analysis2d/xfoiltask.cpp
+    objects2d/analysis2d/neuralfoil.cpp
+    objects2d/analysis2d/neuralfoil_weights.cpp
     objects2d/foilobjects/bldata.cpp
     objects2d/foilobjects/blxfoil.cpp
     objects2d/foilobjects/foil.cpp
@@ -410,6 +413,7 @@ api/vector2d.h;\
 api/vector3d.h;\
 api/stalldiag.h;\
 api/viscext.h;\
+api/neuralfoil.h;\
 api/vortex.h;\
 api/vorton.h;\
 api/wingopp.h;\

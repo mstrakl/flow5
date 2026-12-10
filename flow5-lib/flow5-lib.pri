@@ -149,6 +149,8 @@ HEADERS += \
     api/xflobject.h \
     api/xfoiltask.h \
     api/stripbl.h \
+    api/neuralfoil.h \
+    objects2d/analysis2d/neuralfoil_model.h \
 
 SOURCES += \
     panels/mesh/gmesh_globals.cpp \
@@ -202,6 +204,8 @@ SOURCES += \
     objects2d/analysis2d/stream2d.cpp \
     objects2d/analysis2d/xfoiltask.cpp \
     objects2d/analysis2d/stripbl.cpp \
+    objects2d/analysis2d/neuralfoil.cpp \
+    objects2d/analysis2d/neuralfoil_weights.cpp \
     objects2d/foilobjects/bldata.cpp \
     objects2d/foilobjects/blxfoil.cpp \
     objects2d/foilobjects/foil.cpp \

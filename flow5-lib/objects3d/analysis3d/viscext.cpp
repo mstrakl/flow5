@@ -82,17 +82,18 @@ bool ViscExtOptions::anyActive() const
         || m_NcritBand!=NcritBandOff
         || m_bBodyBL
         || propActive()
-        || m_bAeroelastic;
+        || m_bAeroelastic
+        || m_bSurrogateFallback;
 }
 
 
 std::string ViscExtOptions::toString() const
 {
     return std::format("sweep={:d},decamber={:d},hysteresis={:d},bl={:d},tailwake={:d},tailwake_apply={:d},diag={:d},lesp_crit={},bodybl={:d},bodybl_xtr={},"
-                       "ncrit_band={},tu={},prop={:d},prop_forces={:d},elastic={:d}",
+                       "ncrit_band={},tu={},prop={:d},prop_forces={:d},elastic={:d},surrogate={:d}",
                        int(m_bSweepCorrection), m_DecamberMode, int(m_bHysteresis), int(m_bCaptureBL), int(m_bTailWake), int(m_bTailWakeApply),
                        int(m_bStallDiagnostics), m_LESPCrit, int(m_bBodyBL), m_BodyBLXtr,
-                       m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct, int(m_bPropSlipstream), int(m_bPropForces), int(m_bAeroelastic));
+                       m_NcritBand==NcritBandDLR ? "dlr" : "off", m_Tu_pct, int(m_bPropSlipstream), int(m_bPropForces), int(m_bAeroelastic), int(m_bSurrogateFallback));
 }
 
 
@@ -134,6 +135,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else if(key=="tailwake_apply") bOk = parseBool(value, opts.m_bTailWakeApply);
         else if(key=="bodybl")         bOk = parseBool(value, opts.m_bBodyBL);
         else if(key=="elastic")        bOk = parseBool(value, opts.m_bAeroelastic);
+        else if(key=="surrogate")      bOk = parseBool(value, opts.m_bSurrogateFallback);
         else if(key=="bodybl_xtr")
         {
             allowed = "a number from 0 to 1 (0 = Michel's criterion, else the forced transition x/L)";
@@ -166,7 +168,7 @@ bool ViscExtOptions::fromKeyValues(std::string const &keyvalues, std::string &er
         else
         {
             error = "viscous extensions: unknown key \"" + key + "\"; "
-                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, hysteresis, bodybl, bodybl_xtr, ncrit_band, tu, prop, prop_forces, elastic";
+                    "allowed keys: sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, hysteresis, bodybl, bodybl_xtr, ncrit_band, tu, prop, prop_forces, elastic, surrogate";
             return false;
         }
 
@@ -201,6 +203,7 @@ void StripExt::resize(int n)
     m_EtaT.assign(n, 0.0);
     m_VRatio.assign(n, 1.0);
     m_VSlip.assign(n, Vector3d());
+    m_SurrogateConfidence.assign(n, 0.0);
     m_Flags.assign(n, 0);
     m_Decamber1_deg.assign(n, 0.0);
     m_Decamber2_deg.assign(n, 0.0);
@@ -223,6 +226,7 @@ void StripExt::clear()
     m_EtaT.clear();
     m_VRatio.clear();
     m_VSlip.clear();
+    m_SurrogateConfidence.clear();
     m_Flags.clear();
     m_Decamber1_deg.clear();
     m_Decamber2_deg.clear();

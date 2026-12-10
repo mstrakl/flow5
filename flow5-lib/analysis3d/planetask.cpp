@@ -71,6 +71,7 @@
 #include <xfoiltask.h>
 #include <sweepcorrection.h>
 #include <decambering.h>
+#include <neuralfoil.h>
 
 
 bool PlaneTask::s_bViscInitTwist = false;
@@ -3757,6 +3758,66 @@ bool PlaneTask::computeViscousDrag(WingXfl *pWing, double alpha, double beta, do
 }
 
 
+namespace
+{
+    /**
+     * Viscous extensions, item 13: the points of a temporary on-the-fly polar where XFoil did not converge
+     * (m_Control<0) get Cd, XTrTop and XTrBot from the NeuralFoil surrogate, at the point's Cl and Re, with the polar's
+     * NCrit and forced transitions. A point is left unconverged, i.e. upstream behaviour, if the CST fit fails, if the
+     * surrogate does not reach the Cl on its attached branch (Cl check, neuralfoil::s_ClTolerance) or if its
+     * analysis confidence is below neuralfoil::s_ConfidenceMin. Each point is reported in the returned log lines.
+     * @param conf the confidence of each recovered point, by point index
+     */
+    std::string surrogateFallback(Foil const &foil, char const *side, int iStation0, Polar &polar, std::vector<double> &conf)
+    {
+        std::string log;
+        neuralfoil::FoilFit fit;
+        bool bFitted = false;
+        for(int k=0; k<polar.dataSize(); k++)
+        {
+            if(polar.m_Control.at(k)>=0.0) continue; // converged
+            if(!bFitted)
+            {
+                fit = neuralfoil::fitFoil(foil);
+                bFitted = true;
+                if(fit.bValid)
+                    log += std::format("                     surrogate: CST fit of foil {} '{}', {:d} points, residual rms {:.2e} c, max {:.2e} c",
+                                       side, foil.name(), fit.nPoints, fit.rmsResidual, fit.maxResidual)
+                            + (fit.nClampedX>0 ? std::format(", {:d} points with x<0 taken at x=0", fit.nClampedX) : std::string()) + EOLstr;
+            }
+            std::string const prefix = std::format("                     strip {:d} foil {}, Cl={:9.5f}, Re={:7.0f}: ",
+                                                   iStation0+k, side, polar.m_Cl.at(k), polar.m_Re.at(k));
+            if(!fit.bValid)
+            {
+                log += prefix + "surrogate refused, " + fit.error + EOLstr;
+                continue;
+            }
+            neuralfoil::ClSolution const sol = neuralfoil::solveCl(fit, polar.m_Cl.at(k), polar.m_Re.at(k), polar.NCrit(),
+                                                                   polar.XTripTop(), polar.XTripBot());
+            if(!sol.bFound)
+            {
+                log += prefix + "surrogate refused, " + sol.message + EOLstr;
+                continue;
+            }
+            if(sol.aero.confidence<neuralfoil::s_ConfidenceMin)
+            {
+                log += prefix + std::format("surrogate refused, confidence {:.3f} < {:.2f} (alpha={:.2f} deg, Cd={:.5f})",
+                                            sol.aero.confidence, neuralfoil::s_ConfidenceMin, sol.alpha_deg, sol.aero.Cd) + EOLstr;
+                continue;
+            }
+            polar.m_Cd[k]     = sol.aero.Cd;
+            polar.m_XTrTop[k] = sol.aero.xTrTop;
+            polar.m_XTrBot[k] = sol.aero.xTrBot;
+            polar.m_Control[k] = 1.0; // converged, repurposed as by XFoilTask
+            conf[k] = sol.aero.confidence;
+            log += prefix + std::format("SURROGATE used: alpha={:.3f} deg, Cd={:.5f}, XTrTop={:.3f}, XTrBot={:.3f}, Cm={:.4f}, confidence={:.3f}",
+                                        sol.alpha_deg, sol.aero.Cd, sol.aero.xTrTop, sol.aero.xTrBot, sol.aero.Cm, sol.aero.confidence) + EOLstr;
+        }
+        return log;
+    }
+}
+
+
 bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, double theta, SpanDistribs &spandist)
 {
     Foil foilA, foilB;
@@ -3874,6 +3935,14 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     delete pLeftTask;
     delete pRightTask;
 
+    // viscous extensions, item 13: the unconverged strips from the surrogate; spandist.m_Ext is sized by the caller
+    std::string surrogateLog;
+    std::vector<double> leftConf(surf.NYPanels(), 0.0), rightConf(surf.NYPanels(), 0.0);
+    if(m_ViscExt.m_bSurrogateFallback)
+    {
+        surrogateLog += surrogateFallback(foilA, "A", m, LeftSidePolar,  leftConf);
+        surrogateLog += surrogateFallback(foilB, "B", m, RightSidePolar, rightConf);
+    }
 
     bool bCv = true;
     bool bBLMissing = false;
@@ -3897,6 +3966,16 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
         spandist.m_PCd[iStation]    = LeftSidePolar.m_Cd.at(k)     * (1.0-tau) + RightSidePolar.m_Cd.at(k)     * tau;
         spandist.m_XTrTop[iStation] = LeftSidePolar.m_XTrTop.at(k) * (1.0-tau) + RightSidePolar.m_XTrTop.at(k) * tau;
         spandist.m_XTrBot[iStation] = LeftSidePolar.m_XTrBot.at(k) * (1.0-tau) + RightSidePolar.m_XTrBot.at(k) * tau;
+
+        if(m_ViscExt.m_bSurrogateFallback && iStation<spandist.m_Ext.size() && (leftConf.at(k)>0.0 || rightConf.at(k)>0.0))
+        {
+            // the lowest confidence of the foils which used the surrogate
+            double conf = 1.0;
+            if(leftConf.at(k)>0.0)  conf = std::min(conf, leftConf.at(k));
+            if(rightConf.at(k)>0.0) conf = std::min(conf, rightConf.at(k));
+            spandist.m_Ext.m_SurrogateConfidence[iStation] = conf;
+            spandist.m_Ext.setFlag(iStation, StripExt::Surrogate);
+        }
 
         if(m_ViscExt.m_bCaptureBL && iStation<spandist.m_Ext.size())
         {
@@ -3933,7 +4012,13 @@ bool PlaneTask::computeSurfaceDragOTF(Surface const &surf, int iStartStation, do
     }
 
     std::string report = std::format("                 ...done surface {:d}", surf.index());
-    if(bCv && !bBLMissing)
+    if(!surrogateLog.empty())
+    {
+        report += " - XFoil not converged, surrogate fallback (foil A = left, B = right side of the strips):" + EOLstr + surrogateLog;
+        if(!bCv) report += "                 OTF failures:" + EOLstr + logg;
+        else if(bBLMissing) report += "                 boundary layer capture:" + EOLstr + logg;
+    }
+    else if(bCv && !bBLMissing)
     {
         report += EOLstr;
     }
@@ -3968,7 +4053,8 @@ bool PlaneTask::computeSectionDragOTF(XFoilTask *pTask) const
 
         if(pPolar->m_Control.at(k)<0.0) // repurposed
         {
-            return false; // XFoil OTF fail, operating point will be discarded
+            // viscous extensions, item 13: all points are tried, the unconverged ones then go to the surrogate
+            if(!m_ViscExt.m_bSurrogateFallback) return false; // XFoil OTF fail, operating point will be discarded
         }
 
         if(isCancelled())
@@ -4073,6 +4159,16 @@ bool PlaneTask::computeViscousDragOTF(WingXfl *pWing, double alpha, double beta,
         SpanResFF.m_Re[m] = SpanResFF.m_Chord.at(m) * QInf /pWPolar->viscosity();
     }
     if(m_ViscExt.m_bSweepCorrection && SpanResFF.m_Ext.size()!=pWing->nStations()) SpanResFF.m_Ext.resize(pWing->nStations()); // before the threads
+    if(m_ViscExt.m_bSurrogateFallback)
+    {
+        // viscous extensions, item 13: sized before the surface threads, which write each their own strips
+        if(SpanResFF.m_Ext.size()!=pWing->nStations()) SpanResFF.m_Ext.resize(pWing->nStations());
+        for(int k=0; k<pWing->nStations(); k++)
+        {
+            SpanResFF.m_Ext.m_SurrogateConfidence[k] = 0.0;
+            SpanResFF.m_Ext.clearFlag(k, StripExt::Surrogate);
+        }
+    }
 
     double theta(0);
     int iCtrl = 0;

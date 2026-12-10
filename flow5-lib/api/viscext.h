@@ -109,6 +109,9 @@ struct FL5LIB_EXPORT ViscExtOptions
         // item 15: static aeroelastic twist (wingbeam.h); T1, T2 and T3 polars
         bool m_bAeroelastic = false;        /**< key "elastic": couple the wings' elastic twist; needs m_Elastic, read from a JSON file (elasticio.h) */
         ElasticModel m_Elastic;             /**< the stiffness of the elastic wings; not part of toString() (set from a file: CLI --elastic, GUI dialog) */
+
+        // item 13: polar surrogate (neuralfoil.h)
+        bool m_bSurrogateFallback = false;  /**< key "surrogate": XFoil on the fly, strips where XFoil does not converge take Cd, XTr from the NeuralFoil surrogate */
 };
 
 
@@ -128,7 +131,8 @@ struct FL5LIB_EXPORT StripExt
             SweepCorrected = 8,  /**< the sweep correction was applied */
             BLCaptured     = 16, /**< boundary layer data was captured for the strip */
             StallMargin    = 32, /**< the strip's Cl is within StallDiag::s_ClMarginThreshold of the local 2D Clmax */
-            Decambered     = 64  /**< two-mode decambering was solved for the strip (m_Decamber1_deg, m_Decamber2_deg) */
+            Decambered     = 64, /**< two-mode decambering was solved for the strip (m_Decamber1_deg, m_Decamber2_deg) */
+            Surrogate      = 128 /**< XFoil did not converge on the strip: Cd and XTr are from the NeuralFoil surrogate */
         };
 
     public:
@@ -151,6 +155,7 @@ struct FL5LIB_EXPORT StripExt
         std::vector<double> m_ClMargin;     /**< Clmax_2D(Re) - Cl_strip, dimensionless; Clmax from the polar mesh at the strip's Re */
         std::vector<double> m_VRatio;       /**< item 8: |V_inf + v_prop|/V_inf at the strip's quarter-chord point, dimensionless; 1 outside the slipstream (resize() sets 1) */
         std::vector<Vector3d> m_VSlip;      /**< item 8: propeller induced velocity at the strip's quarter-chord point divided by V_inf, body axes; used in the Kutta-Joukowski strip force */
+        std::vector<double> m_SurrogateConfidence; /**< item 13: NeuralFoil analysis_confidence (0..1) of the strip's surrogate result, lowest of its two foils; 0 where the surrogate was not used */
         std::vector<int>    m_Flags;        /**< bitmask of StripFlag values */
         std::vector<double> m_Decamber1_deg;/**< decambering: full-chord rotation delta1, in degrees, positive = more lift */
         std::vector<double> m_Decamber2_deg;/**< decambering: aft (x/c > 0.8) flap-like rotation delta2, in degrees, positive trailing edge down */

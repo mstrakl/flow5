@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 
 #include <QTest>
@@ -49,6 +50,7 @@
 #include <api/fuse.h>
 #include <api/fusexfl.h>
 #include <api/llttask.h>
+#include <api/neuralfoil.h>
 #include <api/ncritband.h>
 #include <api/objects2d.h>
 #include <api/objects2d_globals.h>
@@ -536,6 +538,11 @@ class TestFlow5Lib : public QObject
         void stripBLFindBubble();
         void stripBLBlend();
         void blCaptureOnTheFly();
+        void neuralFoilMatchesReference();
+        void neuralFoilFitResidual();
+        void neuralFoilSymmetry();
+        void neuralFoilSolveCl();
+        void surrogateFallbackOnTheFly();
         void bodyBLSliceEllipsoid();
         void bodyBLFlatPlateLaminar();
         void bodyBLFlatPlateTurbulent();
@@ -1273,6 +1280,7 @@ void TestFlow5Lib::viscExtParsesEachKey_data()
     QTest::newRow("decamber 1")     << "decamber=1"        << QString(off).replace("decamber=0", "decamber=1");
     QTest::newRow("hysteresis")     << "hysteresis=1"      << QString(off).replace("hysteresis=0", "hysteresis=1");
     QTest::newRow("elastic")        << "elastic=1"         << QString(off).replace("elastic=0", "elastic=1");
+    QTest::newRow("surrogate")      << "surrogate=1"       << QString(off).replace("surrogate=0", "surrogate=1");
     QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
 }
 
@@ -1310,6 +1318,7 @@ void TestFlow5Lib::viscExtRefusals_data()
     QTest::newRow("tu zero")         << "tu=0"            << "key \"tu\"";
     QTest::newRow("tu negative")     << "tu=-0.1"         << "key \"tu\"";
     QTest::newRow("tu name")         << "tu=storm"        << "key \"tu\"";
+    QTest::newRow("surrogate bool")  << "surrogate=2"     << "key \"surrogate\"";
 }
 
 
@@ -3018,6 +3027,280 @@ void TestFlow5Lib::decamberPostStallLowersTheLift()
     qInfo("decamber post-stall: CL off %.6f on %.6f, mean delta1 %.4f deg, delta2 %.4f deg", off.CL[0], on.CL[0], on.mainD1[0], on.mainD2[0]);
     QVERIFY(on.CL[0]<off.CL[0]-0.05);
     QVERIFY(on.mainD1[0]<0.0);
+}
+
+
+namespace
+{
+    // surrogate fallback test case: low speed, high angles, where XFoil on the fly fails on some strips of the fixture plane
+    std::vector<double> const SURROGATE_TEST_ALPHAS = {2.0, 6.0, 10.0, 14.0};   // deg
+    constexpr double SURROGATE_TEST_SPEED = 2.0;    // m/s
+    constexpr double SURROGATE_TEST_NCRIT = 9.0;
+
+    /** a Selig .dat file: a name line, then x y pairs */
+    bool readDat(QString const &path, std::vector<double> &x, std::vector<double> &y)
+    {
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+        QStringList const lines = QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts);
+        for(int i=1; i<lines.size(); i++)
+        {
+            QStringList const t = lines.at(i).simplified().split(' ');
+            if(t.size()<2) continue;
+            x.push_back(t.at(0).toDouble());
+            y.push_back(t.at(1).toDouble());
+        }
+        return x.size()>10;
+    }
+
+    /** the data rows of a CSV with '#' comments and a header line */
+    QList<QStringList> readCsvRows(QString const &path)
+    {
+        QList<QStringList> rows;
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly | QIODevice::Text)) return rows;
+        QStringList const lines = QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts);
+        bool bHeader = true;
+        for(QString const &line : lines)
+        {
+            if(line.startsWith('#')) continue;
+            if(bHeader) {bHeader = false; continue;}
+            rows.append(line.trimmed().split(','));
+        }
+        return rows;
+    }
+
+    /** the coordinates of the reference foils of tests/data/neuralfoil (scripts/neuralfoil_reference.py) */
+    QString neuralFoilCoordPath(QString const &name)
+    {
+        QString const dir(FL5_TEST_DATA_DIR);
+        if(name.startsWith("naca")) return dir + "/neuralfoil/" + name + ".dat";
+        return dir + "/validation/coords/" + name + ".dat";
+    }
+
+    neuralfoil::FoilFit fitReferenceFoil(QString const &name)
+    {
+        std::vector<double> x, y;
+        if(!readDat(neuralFoilCoordPath(name), x, y)) return neuralfoil::FoilFit();
+        return neuralfoil::fitCoordinates(x, y);
+    }
+}
+
+
+void TestFlow5Lib::neuralFoilMatchesReference()
+{
+    // outputs of the original NeuralFoil 0.3.3 (Python, model "medium") in tests/data/neuralfoil, written by
+    // scripts/neuralfoil_reference.py; the port must reproduce them to round-off
+    constexpr double KULFAN_TOL = 1.0e-9;   // absolute, on weights of order 0.1-1: lstsq (SVD) vs Householder QR
+    constexpr double AERO_RTOL  = 1.0e-6;   // relative
+    constexpr double AERO_FLOOR = 1.0e-3;   // relative to max(|ref|, floor), for values crossing zero (Cl, Cm)
+
+    QString const dir = QString(FL5_TEST_DATA_DIR) + "/neuralfoil/";
+    QList<QStringList> const kulfanRows = readCsvRows(dir + "kulfan_reference.csv");
+    QCOMPARE(kulfanRows.size(), 4);
+    std::map<QString, neuralfoil::FoilFit> fits;
+    for(QStringList const &row : kulfanRows)
+    {
+        QCOMPARE(row.size(), 19);
+        neuralfoil::FoilFit const fit = fitReferenceFoil(row.at(0));
+        QVERIFY2(fit.bValid, qPrintable(row.at(0) + ": " + QString::fromStdString(fit.error)));
+        for(int i=0; i<neuralfoil::s_NWeights; i++)
+        {
+            QVERIFY2(std::abs(fit.kulfan.upper.at(i)-row.at(1+i).toDouble())<KULFAN_TOL, qPrintable(row.at(0)+QString(" upper %1").arg(i)));
+            QVERIFY2(std::abs(fit.kulfan.lower.at(i)-row.at(9+i).toDouble())<KULFAN_TOL, qPrintable(row.at(0)+QString(" lower %1").arg(i)));
+        }
+        QVERIFY(std::abs(fit.kulfan.leWeight-row.at(17).toDouble())<KULFAN_TOL);
+        QVERIFY(std::abs(fit.kulfan.teThickness-row.at(18).toDouble())<KULFAN_TOL);
+        fits[row.at(0)] = fit;
+    }
+
+    QList<QStringList> const aeroRows = readCsvRows(dir + "aero_reference.csv");
+    QCOMPARE(aeroRows.size(), 4*17);
+    QStringList const names = {"confidence", "CL", "CD", "CM", "Top_Xtr", "Bot_Xtr"};
+    for(QStringList const &row : aeroRows)
+    {
+        QCOMPARE(row.size(), 12);
+        neuralfoil::Aero const a = neuralfoil::evaluate(fits.at(row.at(0)), row.at(1).toDouble(), row.at(2).toDouble(),
+                                                        row.at(3).toDouble(), row.at(4).toDouble(), row.at(5).toDouble());
+        double const v[6] = {a.confidence, a.Cl, a.Cd, a.Cm, a.xTrTop, a.xTrBot};
+        for(int i=0; i<6; i++)
+        {
+            double const ref = row.at(6+i).toDouble();
+            QVERIFY2(std::abs(v[i]-ref)<=AERO_RTOL*std::max(std::abs(ref), AERO_FLOOR),
+                     qPrintable(QString("%1 alpha=%2 Re=%3: %4 = %5, reference %6").arg(row.at(0), row.at(1), row.at(2), names.at(i))
+                                .arg(v[i], 0, 'g', 17).arg(ref, 0, 'g', 17)));
+        }
+    }
+}
+
+
+void TestFlow5Lib::neuralFoilFitResidual()
+{
+    // CST fit residuals, fraction of the chord. Bounds from the fits of this port (NACA 2412 399 points rms 3.9e-5,
+    // max 1.9e-4; SD7003 61 points rms 1.3e-4, max 5.5e-4), with margin; a CST fit of 8+8 weights is not exact
+    neuralfoil::FoilFit const naca = fitReferenceFoil("naca2412");
+    QVERIFY(naca.bValid);
+    QVERIFY2(naca.rmsResidual<1.0e-4 && naca.maxResidual<5.0e-4, qPrintable(QString("%1 %2").arg(naca.rmsResidual).arg(naca.maxResidual)));
+    QCOMPARE(naca.nClampedX, 0);
+
+    neuralfoil::FoilFit const sd = fitReferenceFoil("sd7003");
+    QVERIFY(sd.bValid);
+    QVERIFY2(sd.rmsResidual<3.0e-4 && sd.maxResidual<1.0e-3, qPrintable(QString("%1 %2").arg(sd.rmsResidual).arg(sd.maxResidual)));
+
+    // the flow5 foil: NACA 2412 from Objects2d::makeNacaFoil, fitted from its nodes
+    fixture::makePlane("NF plane");
+    Foil const *pFoil = Objects2d::foil("NACA 2412");
+    QVERIFY(pFoil);
+    neuralfoil::FoilFit const f5 = neuralfoil::fitFoil(*pFoil);
+    QVERIFY2(f5.bValid, f5.error.c_str());
+    QVERIFY2(f5.rmsResidual<2.0e-4 && f5.maxResidual<1.0e-3, qPrintable(QString("%1 %2").arg(f5.rmsResidual).arg(f5.maxResidual)));
+    // same geometry as the AeroSandbox NACA 2412: the weights agree within the fit's sensitivity to the point distribution
+    for(int i=0; i<neuralfoil::s_NWeights; i++) QVERIFY(std::abs(f5.kulfan.upper.at(i)-naca.kulfan.upper.at(i))<0.05);
+
+    // refusals: too few points, wrong order (LE first), NaN
+    std::vector<double> x = {1.0, 0.5, 0.0, 0.5, 1.0}, y = {0.0, 0.05, 0.0, -0.05, 0.0};
+    QVERIFY(!neuralfoil::fitCoordinates(x, y).bValid);
+    std::vector<double> xs, ys;
+    QVERIFY(readDat(neuralFoilCoordPath("sd7003"), xs, ys));
+    std::vector<double> xr(xs.begin()+30, xs.end()), yr(ys.begin()+30, ys.end());  // from the LE to the lower TE only
+    xr.insert(xr.end(), xs.begin(), xs.begin()+30);
+    yr.insert(yr.end(), ys.begin(), ys.begin()+30);
+    neuralfoil::FoilFit const bad = neuralfoil::fitCoordinates(xr, yr);
+    QVERIFY(!bad.bValid || bad.rmsResidual>1.0e-3);
+    ys[10] = std::nan("");
+    neuralfoil::FoilFit const nanFit = neuralfoil::fitCoordinates(xs, ys);
+    QVERIFY(!nanFit.bValid);
+    QVERIFY(nanFit.error.find("NaN")!=std::string::npos);
+}
+
+
+void TestFlow5Lib::neuralFoilSymmetry()
+{
+    // a symmetric foil: Cl(0) = 0 and Cl(-a) = -Cl(a), Cd(-a) = Cd(a), top and bottom transitions swapped; exact by the
+    // symmetry embedding of the network evaluation, up to round-off and the fit's asymmetry (1e-15)
+    constexpr double TOL = 1.0e-12;
+    neuralfoil::FoilFit const fit = fitReferenceFoil("naca0012");
+    QVERIFY(fit.bValid);
+    for(double Re : {6.0e4, 2.0e5, 1.0e6})
+    {
+        QVERIFY(std::abs(neuralfoil::evaluate(fit, 0.0, Re, 9.0, 1.0, 1.0).Cl)<TOL);
+        for(double alpha : {2.0, 5.0, 10.0})
+        {
+            neuralfoil::Aero const p = neuralfoil::evaluate(fit,  alpha, Re, 9.0, 1.0, 1.0);
+            neuralfoil::Aero const m = neuralfoil::evaluate(fit, -alpha, Re, 9.0, 1.0, 1.0);
+            QVERIFY(p.Cl>0.0);
+            QVERIFY(std::abs(p.Cl+m.Cl)<TOL);
+            QVERIFY(std::abs(p.Cm+m.Cm)<TOL);
+            QVERIFY(std::abs(p.Cd-m.Cd)<TOL*p.Cd);
+            QVERIFY(std::abs(p.xTrTop-m.xTrBot)<TOL);
+        }
+    }
+}
+
+
+void TestFlow5Lib::neuralFoilSolveCl()
+{
+    neuralfoil::FoilFit const fit = fitReferenceFoil("sd7003");
+    QVERIFY(fit.bValid);
+    for(double cl : {-0.3, 0.0, 0.5, 0.9})
+    {
+        neuralfoil::ClSolution const sol = neuralfoil::solveCl(fit, cl, 1.0e5, 9.0, 1.0, 1.0);
+        QVERIFY2(sol.bFound, sol.message.c_str());
+        QVERIFY(std::abs(sol.aero.Cl-cl)<neuralfoil::s_ClTolerance);
+        QVERIFY(sol.alpha_deg>-10.0 && sol.alpha_deg<12.0);   // attached branch of SD7003 at Re 1e5
+        QVERIFY(sol.aero.Cd>0.0 && sol.aero.Cd<0.1);
+        neuralfoil::Aero const a = neuralfoil::evaluate(fit, sol.alpha_deg, 1.0e5, 9.0, 1.0, 1.0);
+        QCOMPARE(a.Cd, sol.aero.Cd);
+    }
+    // beyond the surrogate's Clmax: refused with a message
+    neuralfoil::ClSolution const high = neuralfoil::solveCl(fit, 2.5, 1.0e5, 9.0, 1.0, 1.0);
+    QVERIFY(!high.bFound);
+    QVERIFY2(high.message.find("not reached")!=std::string::npos, high.message.c_str());
+    QVERIFY(!neuralfoil::solveCl(neuralfoil::FoilFit(), 0.5, 1.0e5, 9.0, 1.0, 1.0).bFound);
+}
+
+
+void TestFlow5Lib::surrogateFallbackOnTheFly()
+{
+    // T1 viscous polars with XFoil on the fly at a low speed and high angles, where XFoil fails on some strips:
+    // - surrogate off: points with an unconverged strip are discarded (upstream), the others have no StripExt;
+    // - surrogate on: the points converged without it are bit-identical; discarded points are recovered with
+    //   flagged strips and a confidence >= s_ConfidenceMin, or still discarded
+    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    PlaneXfl *pPlane = fixture::makePlane("Surrogate plane");
+    std::vector<double> const alphas = SURROGATE_TEST_ALPHAS;   // deg
+
+    auto runOTF = [pPlane, &alphas](std::string const &name, bool bSurrogate) -> std::map<double, PlaneOpp const*>
+    {
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, name);
+        pPolar->setVelocity(SURROGATE_TEST_SPEED);
+        pPolar->setViscous(true);
+        pPolar->setViscOnTheFly(true);
+        pPolar->setNCrit(SURROGATE_TEST_NCRIT);
+        ViscExtOptions opts;
+        opts.m_bSurrogateFallback = bSurrogate;
+        PlaneTask::s_ViscExt = opts;
+        PlaneTask task;
+        task.setKeepOpps(true);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList(alphas);
+        task.run();
+        std::map<double, PlaneOpp const*> opps;
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+            if(pPolar->hasPOpp(Objects3d::POppAt(i))) opps[Objects3d::POppAt(i)->alpha()] = Objects3d::POppAt(i);
+        return opps;
+    };
+
+    std::map<double, PlaneOpp const*> const off = runOTF("OTF surrogate off", false);
+    std::map<double, PlaneOpp const*> const on  = runOTF("OTF surrogate on", true);
+    PlaneTask::s_ViscExt = saved;
+
+    int nRecovered = 0, nIdentical = 0;
+    for(auto const &[alpha, pOff] : off)
+    {
+        QVERIFY2(on.count(alpha), qPrintable(QString("alpha=%1 converged without the surrogate, not with it").arg(alpha)));
+        PlaneOpp const *pOn = on.at(alpha);
+        for(int iw=0; iw<pOff->nWOpps(); iw++) QVERIFY(pOff->WOpp(iw).m_SpanDistrib.m_Ext.isEmpty());
+        QCOMPARE(pOn->aeroForces().CL(), pOff->aeroForces().CL());
+        QCOMPARE(pOn->aeroForces().CD(), pOff->aeroForces().CD());
+        for(int iw=0; iw<pOn->nWOpps(); iw++)
+        {
+            SpanDistribs const &sd = pOn->WOpp(iw).m_SpanDistrib;
+            QVERIFY(sd.m_PCd==pOff->WOpp(iw).m_SpanDistrib.m_PCd);
+            for(int m=0; m<sd.m_Ext.size(); m++) QVERIFY(!sd.m_Ext.hasFlag(m, StripExt::Surrogate));
+        }
+        nIdentical++;
+    }
+    for(auto const &[alpha, pOn] : on)
+    {
+        if(off.count(alpha)) continue;
+        int nFlagged = 0;
+        for(int iw=0; iw<pOn->nWOpps(); iw++)
+        {
+            SpanDistribs const &sd = pOn->WOpp(iw).m_SpanDistrib;
+            QCOMPARE(sd.m_Ext.size(), sd.nStations());
+            for(int m=0; m<sd.nStations(); m++)
+            {
+                QVERIFY(sd.m_bConverged.at(m));
+                if(!sd.m_Ext.hasFlag(m, StripExt::Surrogate))
+                {
+                    QCOMPARE(sd.m_Ext.m_SurrogateConfidence.at(m), 0.0);
+                    continue;
+                }
+                nFlagged++;
+                QVERIFY(sd.m_Ext.m_SurrogateConfidence.at(m)>=neuralfoil::s_ConfidenceMin);
+                QVERIFY(sd.m_Ext.m_SurrogateConfidence.at(m)<=1.0);
+                QVERIFY(std::isfinite(sd.m_PCd.at(m)) && sd.m_PCd.at(m)>0.0);
+            }
+        }
+        QVERIFY2(nFlagged>0, qPrintable(QString("alpha=%1 recovered without a flagged strip").arg(alpha)));
+        QVERIFY(std::isfinite(pOn->aeroForces().CD()));
+        nRecovered++;
+    }
+    qDebug("surrogate fallback: %d points identical, %d recovered, %d discarded with and without",
+           nIdentical, nRecovered, int(alphas.size()-on.size()));
+    QVERIFY(nIdentical>0);
+    QVERIFY2(nRecovered>0, "no point was discarded without the surrogate and recovered with it: the test case no longer makes XFoil fail");
 }
 
 
