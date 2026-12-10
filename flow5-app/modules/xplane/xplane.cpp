@@ -4054,6 +4054,25 @@ void XPlane::onResetCurPlPolar()
     if (QMessageBox::Yes != QMessageBox::question(s_pMainFrame, tr("Question"), strong,
                                                   QMessageBox::Yes|QMessageBox::No,
                                                   QMessageBox::Yes)) return;
+    deleteCurPlPolarResults();
+}
+
+
+bool XPlane::plPolarHasResults(PlanePolar const *pPolar)
+{
+    if(!pPolar) return false;
+    if(pPolar->hasPoints()) return true;
+    for(PlaneOpp const *pPOpp : Objects3d::planeOpps())
+    {
+        if(pPOpp->polarName()==pPolar->name() && pPOpp->planeName()==pPolar->planeName()) return true;
+    }
+    return false;
+}
+
+
+void XPlane::deleteCurPlPolarResults()
+{
+    if(!m_pCurPlPolar) return;
     stopAnimate(); // the animation loops over the operating points of the current polar
     Objects3d::deletePlanePolarResults(m_pCurPlPolar);
     m_pCurPOpp = nullptr;

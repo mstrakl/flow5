@@ -59,6 +59,9 @@ class ViscExtDlg : public QDialog
         ViscExtOptions options() const;
         void setOptions(ViscExtOptions const &opts);
 
+        /** shows which polar the dialog edits, in the window title; empty plane name: no polar selected */
+        void setPolarContext(QString const &planeName, QString const &polarName);
+
         /** sets the last used options, saved in the application settings */
         static void applyOptions(ViscExtOptions const &opts);
         static ViscExtOptions const &currentOptions();

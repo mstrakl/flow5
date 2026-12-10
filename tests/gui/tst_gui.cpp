@@ -511,6 +511,13 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QVERIFY(ViscExtDlg::currentOptions()==ViscExtOptions());
     }
 
+    // the decision for the "delete results?" question: a polar without points or operating points has none
+    {
+        PlanePolar empty;
+        QVERIFY(!XPlane::plPolarHasResults(&empty));
+        QVERIFY(!XPlane::plPolarHasResults(nullptr));
+    }
+
     // settings round trip; unreadable settings give all off
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

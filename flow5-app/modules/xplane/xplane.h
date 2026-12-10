@@ -160,6 +160,11 @@ class XPlane : public QObject
 
         Plane *curPlane() const {return m_pCurPlane;}
         PlanePolar *curPlPolar() const {return m_pCurPlPolar;}
+
+        /** true if the polar has points or operating points */
+        static bool plPolarHasResults(PlanePolar const *pPolar);
+        /** deletes the results (points and operating points) of the current polar and refreshes the views; no question asked */
+        void deleteCurPlPolarResults();
         PlaneOpp const *curPOpp() const {return m_pCurPOpp;}
 
         bool curPOppOnly() const {return m_bCurPOppOnly;}

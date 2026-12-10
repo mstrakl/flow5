@@ -74,6 +74,15 @@ ViscExtDlg::ViscExtDlg(QWidget *pParent) : QDialog(pParent)
 }
 
 
+void ViscExtDlg::setPolarContext(QString const &planeName, QString const &polarName)
+{
+    if(planeName.isEmpty())
+        setWindowTitle(tr("Viscous extensions - No polar selected: options for new polars"));
+    else
+        setWindowTitle(tr("Viscous extensions - Plane polar: %1 / %2").arg(planeName, polarName));
+}
+
+
 void ViscExtDlg::setupLayout()
 {
     QString const offNote = tr("<p>Off = upstream flow5 behaviour.</p>");

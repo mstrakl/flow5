@@ -3889,6 +3889,8 @@ void MainFrame::onViscExtSettings()
     ViscExtDlg dlg(this);
     dlg.initDialog();
     if(pPolar) dlg.setOptions(pPolar->viscExt());
+    dlg.setPolarContext(pPolar ? QString::fromStdString(pPolar->planeName()) : QString(),
+                        pPolar ? QString::fromStdString(pPolar->name()) : QString());
     if(dlg.exec()!=QDialog::Accepted) return;
 
     if(!pPolar)
@@ -3902,6 +3904,18 @@ void MainFrame::onViscExtSettings()
         return;
     }
     if(pPolar->viscExt()==ViscExtDlg::currentOptions()) return;
+    if(XPlane::plPolarHasResults(pPolar))
+    {
+        // the results were computed with the previous options: never keep them next to the new ones
+        if(QMessageBox::Yes != QMessageBox::question(this, tr("Viscous extensions"),
+                                                     tr("The polar has results computed with other options. Delete them and apply the new options?"),
+                                                     QMessageBox::Yes|QMessageBox::No, QMessageBox::No))
+        {
+            displayMessage(tr("Viscous extension options of the polar %1 not changed: its results were kept.\n").arg(QString::fromStdString(pPolar->name())), true);
+            return;
+        }
+        m_pXPlane->deleteCurPlPolarResults();   // pPolar is the current polar of XPlane
+    }
     pPolar->setViscExt(ViscExtDlg::currentOptions());
     displayMessage(tr("Viscous extension options of the polar %1: %2\n").arg(QString::fromStdString(pPolar->name()), QString::fromStdString(pPolar->viscExt().toString())), false);
     onProjectModified();
