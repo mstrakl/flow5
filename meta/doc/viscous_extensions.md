@@ -6,7 +6,7 @@ propeller slipstream, body boundary layer, polar surrogate and static aeroelasti
 
 - **Opt-in.** Every extension is off by default. With all of them off the results are those of upstream flow5, bit for
   bit (verified: `results/overnight/identity/README.md`).
-- **Stored with the plane polar in the .fl5 project** (not in the polar XML). Each plane polar has its own options,
+- **Stored with the plane polar in the .fl5 project** (and in the polar XML, see Storage). Each plane polar has its own options,
   including the propellers and the wing stiffness tables; the analyses of the polar use them. They are written in a
   versioned block appended at the end of the .fl5 file, only if a polar has options other than the defaults or an
   operating point has extension results: a project without extensions is byte-identical to that of upstream flow5,
@@ -20,20 +20,37 @@ propeller slipstream, body boundary layer, polar surrogate and static aeroelasti
 
 - **GUI**: menu *Analysis* (plane module) -> *Viscous extensions...*. The dialog shows the options of the current
   plane polar; OK applies them to that polar (the project is then modified). The last used options are also kept in
-  the application settings. Without a current polar, OK only keeps them as the last used options.
+  the application settings and are the starting values of polars defined afterwards (duplicates and edited polars
+  keep their own options). If the polar has results and its options change, OK asks before deleting them; the dialog
+  title names the polar. Without a current polar, OK only keeps them as the last used options.
   *Restore defaults* turns every extension off.
 - **CLI** (`flow5-cli run-polar`; `flow5-cli --help` lists all options):
-  - `--ext key=value[,key=value...]`: the options of the key table below. Without `--ext` every extension is off,
-    whatever the GUI settings and the options stored with the polar are (to be reworked). The JSON output has an `"ext"` entry with all the options when at least one
-    extension is on.
-  - `--props <file.json>`: propellers of item 8; turns the slipstream on.
-  - `--elastic <structure.json>`: wing stiffness of item 15; turns the aeroelastic twist on.
+  - The run starts from the options stored with the polar (the GUI settings are not used). `--ext key=value[,...]`
+    (keys of the table below) changes only the keys it lists; `--ext-clear` starts from all off (upstream results).
+    The effective options are written into the polar, so `--save` stores them. The JSON output has an `"ext"` entry
+    with all the options whenever they differ from the defaults, and `"ext_source"` = `polar`, `command line` or
+    `polar+command line`. Conflict messages name the options that come from the stored polar. `flow5-cli info` shows
+    `ext`, `ext_propellers`, `ext_elastic_wings`.
+  - `--props <file.json>`: propellers of item 8, replace the stored ones; turns the slipstream on.
+  - `--elastic <structure.json>`: wing stiffness of item 15, replaces the stored one; turns the aeroelastic twist on.
   - `--strip-csv <file.csv>`: one row per (point, wing, strip) with the span distribution and the extension columns.
   - `--bl-csv <file.csv>`: the boundary layers captured with `bl=1` (item 4).
   - `flow5-cli foil surrogate ...`: NeuralFoil polar of a foil, optionally against XFoil (item 13).
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
 Boolean values: `1/0`, `true/false`, `on/off`.
+
+### Storage
+
+- Per plane polar: `PlanePolar::viscExt()` (`ViscExtOptions`, propellers and elastic tables included).
+- .fl5: fork block at the end of the file, magic `FL5AXFK1`, versioned (`flow5-io-lib/api/fl5forkblock.h`). Written only
+  if a polar has non-default options or an operating point has extension results; upstream flow5 ignores it; old files
+  load with everything off. Unmatched or corrupt records are skipped with a log line.
+- Polar XML: `<Viscous_Extensions>` with `<Options>` (key=value text), `<Propellers>` and `<Elastic_Model>` (JSON text);
+  the elastic file path is not kept in the XML.
+- Operating points: per-strip results (`StripExt`, boundary layers included), the aeroelastic and body BL summaries are
+  saved with them (only when operating points are saved) and restored on load.
+- Option numbers are parsed locale-independently (decimal point, whatever `LC_NUMERIC` is).
 
 ### Key table
 
@@ -59,9 +76,6 @@ points or extra polars only. Keys and value ranges are those of `ViscExtOptions:
 | `bodybl_xtr` | number 0 to 1; forced transition x/L, 0 = Michel's criterion | 0 | 9 Body BL | yes (with `bodybl=1`) | with `bodybl=1` |
 | `elastic` | bool; needs the structure file (CLI `--elastic`, which also sets it) | 0 | 15 Static aeroelastic twist | yes | T1, T2, T3; VLM, quad panels, uniform triangles; not with `decamber`, `prop` |
 | `surrogate` | bool | 0 | 13 Polar surrogate | yes, only where XFoil on the fly does not converge on a strip | viscous polars with XFoil on the fly; not interpolated polars or LLT |
-
-Note: the `--ext` key list in the `flow5-cli` help text omits `bodybl_xtr`, `prop`, `prop_forces`, `elastic` and
-`surrogate`, which `fromKeyValues` accepts (the code is the reference).
 
 ### Mutual exclusions
 
@@ -619,7 +633,7 @@ Implementation: `flow5-lib/api/propslipstream.h`, `flow5-lib/analysis3d/propslip
 - CLI: `run-polar ... --props <file.json>`; `--props` turns the slipstream on. `--ext prop=1` or `prop_forces=1` without
   `--props` is refused (exit 2), as is any error in the file (exit 2, message naming the file, the propeller and the key).
 - GUI: *Viscous extensions...* dialog, group "Propeller slipstream": check box, `prop_forces` check box, one table row per
-  propeller. Saved in the application settings (`ViscExtDlg/Propellers`, the JSON text below).
+  propeller. Stored with the polar; also kept as last used in the application settings (`ViscExtDlg/Propellers`, the JSON text below).
 
 JSON (SI units, body axes of the plane as used by flow5: **x aft** from the nose to the tail, y to the right wing, z up;
 the free stream at alpha = beta = 0 is +x):
@@ -725,7 +739,7 @@ stream Kutta-Joukowski in `WingXfl::panel4ComputeInviscidForces`, not coupled ye
 - The finite slipstream-height correction of the AIAA J. paper J064764 ("Fast numerical modeling of propeller-wing aerodynamic
   interactions") is not implemented; the NCSU low-order prop-VLM work reports good agreement for wing lift with CFD at slipstream
   Re ~ 0.8e6. At Re ~ 3e4 the wing may separate near the LE in the prop wash (JSASS 2024): potential models are weak there.
-- Not saved with the operating points; the propellers are not recorded in the project (keep the JSON with the results).
+- The propellers are stored with the polar (.fl5 fork block, polar XML), so a saved project keeps them; keep the JSON too for reuse with other polars.
 - Not available for LLT. The 3D view does not draw the slipstream tube.
 
 ### Validation
@@ -798,7 +812,7 @@ axisymmetric-equivalent body boundary layer. Option `bodybl=1`; `bodybl_xtr=0.35
 nothing changes (the fuselage drag is the flat-plate value). Code: `flow5-lib/api/bodybl.h`,
 `flow5-lib/objects3d/analysis3d/bodybl.cpp`, hook `PlaneTask::applyBodyBL`. GUI: *Viscous extensions...* > group *Body boundary layer*
 (checkbox and *Transition x/L* field, "Michel" = 0).
-Not stored in the .fl5 file. The moment about the CoG is computed as for the flat-plate drag (force along the wind
+The body BL summary is saved with the operating points (fork block). The moment about the CoG is computed as for the flat-plate drag (force along the wind
 direction at the fuselage CoG).
 
 **Chain.**
@@ -976,7 +990,7 @@ polars. Bending is computed for output only. Option `elastic=1`; it needs a **st
 **Input.** CLI: `run-polar ... --elastic <structure.json>` reads the file and turns the option on (`--ext elastic=1`
 without a file is refused, exit 2; a bad file is refused, exit 2, with the file, item and expected value). GUI:
 *Viscous extensions...* → *Static aeroelastic twist*: checkbox and file path; the file is read at *OK* (a bad file is
-reported and the dialog stays open) and again at the next start (option turned off with a warning if unreadable).
+reported and the dialog stays open). The tables are stored with the polar; the last used file path is re-read at the next start for the default of new polars (option turned off with a warning if unreadable).
 
 ```json
 {
@@ -1121,5 +1135,4 @@ Approved by the owner on 2026-12-09 unless marked ASSUMPTION; the item sections 
 ### Differences found between sections and code (checked 2026-12-10)
 
 - The merged copies of this table disagreed on alpha_n (`alpha / cos(Lambda)` against `alpha_0n + (alpha - alpha_0) / cos(Lambda)`) and on whether Tu is in percent. The code and section 1 use the zero-lift form; section 3 settles on percent.
-- The `flow5-cli` help text lists fewer `--ext` keys than `fromKeyValues` accepts (see the key table).
 - Item 15 refuses `decamber=1` and `prop` (CLI and task); the item 2 section did not say so (now in the exclusion table).
