@@ -5,7 +5,9 @@ sweep correction, two-mode decambering, Ncrit/Tu band, boundary layer visualisat
 propeller slipstream, body boundary layer, polar surrogate and static aeroelastic twist.
 
 - **Opt-in.** Every extension is off by default. With all of them off the results are those of upstream flow5, bit for
-  bit (verified: `results/overnight/identity/README.md`).
+  bit, except for the two upstream bug fixes U1 and U2, which are always on (`meta/doc/upstream_fixes.md`). The bit
+  identity was verified on 7e77952 (`results/overnight/identity/README.md`), before the options were stored in the
+  project and before U1/U2; not re-run since. See *Defaults and recommended settings*.
 - **Stored with the plane polar in the .fl5 project** (and in the polar XML, see Storage). Each plane polar has its own options,
   including the propellers and the wing stiffness tables; the analyses of the polar use them. They are written in a
   versioned block appended at the end of the .fl5 file, only if a polar has options other than the defaults or an
@@ -86,6 +88,45 @@ points or extra polars only. Keys and value ranges are those of `ViscExtOptions:
 | `elastic=1` with T4 to T8 or the linear triangle method | CLI run-polar; GUI runs rigid with a warning | not implemented |
 | `ncrit_band=dlr` with interpolated, inviscid, LLT or external polars | CLI (exit 1), GUI (log message, polar run without the band) | the interpolated lookups ignore the foil polars' Ncrit |
 | `prop=1`/`prop_forces=1` without propellers, `elastic=1` without a structure file | CLI run-polar (exit 2) | no input |
+
+## Defaults and recommended settings
+
+### What is on without the user doing anything (checked 2026-12-10)
+
+| Where | Default | Notes |
+|---|---|---|
+| Library (`ViscExtOptions`) | all off | `tu` = 0.1 %, `lesp_crit` = 0.2 and `bodybl_xtr` = 0 are used only when their item is on |
+| CLI `run-polar` | the options stored with the polar; all off for a polar without stored options | `--ext-clear` forces all off; the JSON `"ext"` entry shows the effective options |
+| Project load (.fl5, polar XML) | the stored options; all off for files without them | old files and upstream files load with all off |
+| GUI, new plane polar | **the last used options**, kept in the application settings across sessions | one log line names them; *Restore defaults* in the dialog turns all off. An option switched on once (e.g. `prop`, `surrogate`) is also on for every polar defined later, in any project, until switched off |
+| Upstream fixes U1, U2 | **always on**, no setting | U1: T6 viscous loop, second and later wings, own virtual twist. U2: zero-lift angle from the crossing nearest alpha = 0. Change results against upstream flow5; `meta/doc/upstream_fixes.md` |
+| Log messages | always | EXPERIMENTAL banner with `prop`; T7 note with `tailwake_apply`; note when `bodybl` cannot be applied. No effect on numbers |
+
+Recommended change (not implemented, owner decision): new GUI polars start with all extensions off, as the library
+and the CLI; the last used options are offered in the dialog instead of applied silently. Trade-off: the options must
+be re-selected for each new polar.
+
+### Recommended settings by purpose
+
+Recommendations by the maturity of each item (validation sections below); they are not defaults.
+
+| Purpose | Settings | Why |
+|---|---|---|
+| Comparison with upstream flow5, regression runs | all off (`--ext-clear`) | upstream results (apart from U1, U2) |
+| Routine design polars | `diag=1`, `tailwake=1`; `sweep=1` if a lifting surface has \|Lambda\| > about 10 deg | `diag` and `tailwake` (without apply) are output only; `sweep` is standard simple sweep theory with the approved conventions (Evis: CDv +7 to 9 %) |
+| On-the-fly XFoil polars at low Re (tips, tails, Re < about 1e5) | add `surrogate=1` | changes only points XFoil does not converge on, otherwise discarded; each such strip is flagged with its confidence (>= 0.5) |
+| Transition sensitivity | `ncrit_band=dlr`, `tu=` the expected condition (`calm`, `thermal`, ...) | adds two band polars; no effect on the nominal polar; 3 runs |
+| Laminar bubbles, transition location | `bl=1` (XFoil on the fly) | output only; memory grows with the number of strips and points |
+| Near and past stall (CLmax, hysteresis) | `decamber=1`, `hysteresis=1`, with `diag=1` | validated on synthetic polars only; needs foil polars with a post-stall branch (the Evis polars end at Cl 1.29); results near stall are indicative |
+| Fuselage profile drag | `bodybl=1` (planes with a fuselage and *Include fuselage drag*) | validated on the flat-plate limit and a spheroid only; compare with the flat-plate value before trusting it |
+| Wing twist under load | `--elastic` with measured or computed stiffness | the beam model is verified analytically; results only as good as the GJ, EI and x_ea tables |
+
+Keep off unless studying the effect itself:
+
+| Setting | Reason |
+|---|---|
+| `tailwake_apply=1` | wake constants from memory (+-10 to 20 % in the deficit), not in the T7 derivatives, neutral point or modes |
+| `prop=1`, `prop_forces=1`, `--props` | **experimental**: Cm with swirl not explained, CDi invalid; trends only, not for design or stability decisions |
 
 ## Per-strip results
 
@@ -1116,7 +1157,7 @@ Approved by the owner on 2026-12-09 unless marked ASSUMPTION; the item sections 
 |---|---|---|
 | all | Axes, units | Body axes: x aft, y right, z up; SI units, angles in deg in inputs and outputs; wind-axes CL/CD; Cl/Cm/Cn about the polar's CoG |
 | 1 | Sweep angle Lambda | Local quarter-chord sweep of the strip, in the plane of x and the spanwise direction, positive aft; \|Lambda\| used, clamped to 60 deg (ASSUMPTION) |
-| 1 | Simple sweep theory | Re_n = Re cos(Lambda), Cl_n = Cl / cos^2(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n (not scaled), Cm and XCp of the normal section not scaled; owner decision pending |
+| 1 | Simple sweep theory | Re_n = Re cos(Lambda), Cl_n = Cl / cos^2(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n (not scaled; owner decision 2026-12-10, A10), Cm and XCp of the normal section not scaled |
 | 2 | Decambering | delta1 = rotation of the whole strip chord, delta2 = flap aft of x_h/c = 0.8 (ASSUMPTION), both deg, positive = more lift; thin-airfoil two-mode form, papers not checked (ASSUMPTION); fins (\|n_z\| < 0.5) not decambered |
 | 2 | Effective angle | alpha_eff = alpha_0 + Cl_3D / a - delta1 - dCl/d(delta2) delta2 / (2 pi); alpha_0 = zero-lift angle of the attached branch |
 | 3 | Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu), Tu in percent (consistent with the tunnel values of Heintz and Scholz 2023) |

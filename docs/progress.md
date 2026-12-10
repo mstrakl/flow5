@@ -3,6 +3,14 @@
 Dated milestones, decisions and rationale. Overnight run 2026-12-09/10: docs/overnight_report.md and
 docs/overnight/assumptions.md (open decisions register).
 
+## 2026-12-10 — defaults audit and recommended settings
+
+Owner question: are all overnight extensions off unless switched on explicitly. Code read (ViscExtOptions defaults, gating
+of the lib changes since 7e77952, CLI, fork block, GUI): library, CLI and project load default to all off. Exceptions:
+U1/U2 fixes always on (owner decision); new GUI polars take the last used options from QSettings (A24, recommended
+change: start all off). Identity check (results/overnight/identity) not re-run since 7e77952. Documented in
+meta/doc/viscous_extensions.md "Defaults and recommended settings", with recommended settings per purpose.
+
 ## 2026-12-10 — viscous-extension options and strip results saved in the project (A1)
 
 Commits 8d59ae3..d0887a8 on feature/cli. Full suite at be51504 (pre-rebase hash; rebased onto a517780, c18172d as d0887a8) (FLOW5_TEST_EVIS set): lib 140 + 1 skip, gui 14 + 2 skips,
