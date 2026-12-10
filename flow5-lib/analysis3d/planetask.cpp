@@ -181,6 +181,13 @@ bool PlaneTask::initializeTask()
                     "an xfl-type plane and no vorton wake for T1/T2\n\n");
         m_bWarning = true;
     }
+    if(m_ViscExt.m_bBodyBL && (!m_pPlane->hasFuse() || !m_pPlPolar->hasFuseDrag()))
+    {
+        // never silent: the body BL replaces the fuselage drag, so without a fuselage or without fuselage drag it has no effect
+        traceStdLog(std::string("Viscous extension bodybl=1 not applied: ")
+                    + (m_pPlane->hasFuse() ? "the polar does not include the fuselage drag" : "the plane has no fuselage") + "\n\n");
+        m_bWarning = true;
+    }
 
     traceStdLog(m_pPlane->name() + EOLstr);
     traceStdLog(m_pPlPolar->name()+"\n\n");
