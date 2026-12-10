@@ -32,6 +32,8 @@
 #include <ncritband.h>
 #include <viscext.h>
 
+#include "classicnum.h"
+
 
 namespace
 {
@@ -54,10 +56,7 @@ namespace
 
     bool parseDouble(std::string const &value, double &d)
     {
-        if(value.empty()) return false;
-        char *end = nullptr;
-        d = std::strtod(value.c_str(), &end);
-        return end==value.c_str()+value.size() && std::isfinite(d);
+        return classicnum::parseDouble(value, d); // '.' decimal separator whatever LC_NUMERIC
     }
 
     bool parseInt(std::string const &value, int &i)

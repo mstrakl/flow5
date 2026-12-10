@@ -31,6 +31,7 @@
 #include <format>
 
 #include <ncritband.h>
+#include "classicnum.h"
 #include <planepolar.h>
 
 
@@ -127,15 +128,11 @@ bool ncritband::parseTu(std::string const &text, double &Tu_pct, std::string &er
         }
     }
 
-    if(!text.empty())
+    double d = 0.0;
+    if(classicnum::parseDouble(text, d) && d>0.0) // '.' decimal separator whatever LC_NUMERIC
     {
-        char *end = nullptr;
-        double const d = std::strtod(text.c_str(), &end);
-        if(end==text.c_str()+text.size() && std::isfinite(d) && d>0.0)
-        {
-            Tu_pct = d;
-            return true;
-        }
+        Tu_pct = d;
+        return true;
     }
 
     error = "a turbulence level in percent > 0, or one of the presets tunnel (0.05), calm (0.1), thermal (0.5), propwash (2)";

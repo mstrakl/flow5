@@ -30,6 +30,7 @@
  */
 
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -529,6 +530,7 @@ class TestFlow5Lib : public QObject
         void stallDiagLespAndSlopes();
         void stallDiagDoesNotChangeTheForces();
         void viscExtKeyValuesRoundTrip();
+        void viscExtKeyValuesCommaLocale();
         void viscExtParsesEachKey_data();
         void viscExtParsesEachKey();
         void viscExtRefusals_data();
@@ -1333,6 +1335,47 @@ void TestFlow5Lib::viscExtKeyValuesRoundTrip()
     // an empty string changes nothing
     QVERIFY(opts.fromKeyValues("", err));
     QVERIFY(opts.m_bSweepCorrection);
+}
+
+
+void TestFlow5Lib::viscExtKeyValuesCommaLocale()
+{
+    // strtod follows LC_NUMERIC (QCoreApplication sets it from the environment on Unix): the option text must
+    // still parse with '.' under a comma decimal locale
+    std::string const previous = std::setlocale(LC_NUMERIC, nullptr);
+    bool bComma = false;
+    for(char const *name : {"de_DE.UTF-8", "de_DE.utf8", "sl_SI.UTF-8", "sl_SI.utf8", "fr_FR.UTF-8", "fr_FR.utf8"})
+    {
+        if(std::setlocale(LC_NUMERIC, name) && std::string(localeconv()->decimal_point)==",") {bComma = true; break;}
+    }
+    if(!bComma)
+    {
+        std::setlocale(LC_NUMERIC, previous.c_str());
+        QSKIP("no comma decimal locale installed");
+    }
+
+    ViscExtOptions opts;
+    std::string err;
+    bool const bParsed = opts.fromKeyValues("lesp_crit=0.3,tu=0.07,bodybl_xtr=0.25", err);
+    double const lesp = opts.m_LESPCrit;
+    double const xtr  = opts.m_BodyBLXtr;
+    ViscExtOptions read;
+    std::string err2;
+    opts.m_LESPCrit = 0.1234567;
+    bool const bRound = read.fromKeyValues(opts.toString(), err2);
+    double Tu = 0.0;
+    std::string err3;
+    bool const bTu = ncritband::parseTu("0.07", Tu, err3);
+    std::setlocale(LC_NUMERIC, previous.c_str());
+
+    QVERIFY2(bParsed, err.c_str());
+    QCOMPARE(lesp, 0.3);
+    QCOMPARE(xtr, 0.25);
+    QCOMPARE(opts.m_Tu_pct, 0.07);
+    QVERIFY2(bRound, err2.c_str());
+    QVERIFY2(read==opts, read.toString().c_str());
+    QVERIFY(bTu);
+    QCOMPARE(Tu, 0.07);
 }
 
 
