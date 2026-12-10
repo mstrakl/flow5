@@ -51,6 +51,7 @@
 #include <cmath>
 
 #include <api/api.h>
+#include <api/flow5-io.h>
 #include <api/constants.h>
 #include <api/foil.h>
 #include <api/objects2d.h>
@@ -67,6 +68,8 @@
 #include <interfaces/editors/analysis3ddef/viscextdlg.h>
 #include <interfaces/editors/foiledit/foilrepaneldlg.h>
 #include <interfaces/graphs/graph/curve.h>
+#include <interfaces/graphs/containers/graphwt.h>
+#include <interfaces/graphs/controls/graphtiles.h>
 #include <interfaces/graphs/graph/graph.h>
 #include <interfaces/widgets/customwts/actionitemmodel.h>
 #include <interfaces/widgets/customwts/cptableview.h>
@@ -138,6 +141,7 @@ class TestGui : public QObject
         void viscExtDlgRoundTripsOptions();
         void stripOverlayWithoutData();
         void stripOverlayScreenshots();
+        void evisScreenshots();
 
     private:
         void loadIntoXPlane();
@@ -725,6 +729,146 @@ void TestGui::stripOverlayScreenshots()
 
     pCtrls->setStripOverlay(0);
     pCtrls->m_bBubbleLines = false;
+}
+
+
+void TestGui::evisScreenshots()
+{
+    // the owner's Evis project (a copy, given by FLOW5_TEST_EVIS; not part of the repository) with an on-the-fly viscous
+    // clone of the T2 polar run with the viscous extensions; screenshots to ./screens/evis_*.png. Needs OpenGL (xcb on Xvfb:
+    // scripts/gui_screens.sh), skipped on the offscreen platform
+    QString const evis = qEnvironmentVariable("FLOW5_TEST_EVIS");
+    if(evis.isEmpty() || !QFileInfo(evis).isFile()) QSKIP("set FLOW5_TEST_EVIS to a copy of EvisMk2_v0.43.fl5");
+
+    MainFrame::s_bSaved = true;
+    m_pMainFrame->onNewProject();   // drops the fixture objects of init()
+    m_pPlane = nullptr;
+    m_pT1Polar = nullptr;
+    std::string log;
+    QVERIFY2(io::loadProject(evis.toStdString(), log), log.c_str());
+    PlaneXfl *pPlane = dynamic_cast<PlaneXfl*>(Objects3d::plane("Evis_Mk2_0.41"));
+    QVERIFY2(pPlane, "plane Evis_Mk2_0.41 not found");
+    PlanePolar *pSrc = Objects3d::wPolar(pPlane, "T2-TriUniform-ThinSurf");
+    QVERIFY2(pSrc, "polar T2-TriUniform-ThinSurf not found");
+
+    // the clone: same specification, XFoil on the fly
+    PlanePolar *pPolar = new PlanePolar;
+    pPolar->duplicateSpec(pSrc);
+    pPolar->setPlaneName(pPlane->name());
+    pPolar->setName("T2 OTF extensions");
+    pPolar->setViscous(true);
+    pPolar->setViscOnTheFly(true);
+    Objects3d::insertPlPolar(pPolar);   // owned by the object store
+
+    // a loaded plane has its definition only: build the meshes as run-polar does (cmd_run.cpp prepareMesh)
+    if(!pPlane->isInitialized()) pPlane->makePlane(true, false, false);
+    if(pPolar->isQuadMethod())     pPlane->makeQuadMesh(pPolar->bThickSurfaces(), pPolar->bIgnoreBodyPanels());
+    if(pPolar->isTriangleMethod()) pPlane->makeTriMesh(pPolar->bThickSurfaces());
+    pPlane->restoreMesh();
+
+    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    ViscExtOptions opts;
+    opts.m_bCaptureBL = true;
+    opts.m_bStallDiagnostics = true;
+    opts.m_bSweepCorrection = true;
+    PlaneTask::s_ViscExt = opts;
+    {
+        PlaneTask task;
+        task.setKeepOpps(true);
+        task.setObjects(pPlane, pPolar);
+        task.setOppList({6.0});   // deg
+        task.run();
+    }
+    PlaneTask::s_ViscExt = saved;
+
+    PlaneOpp *pPOpp = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(pPolar->hasPOpp(Objects3d::POppAt(i))) pPOpp = Objects3d::POppAt(i);
+    QVERIFY2(pPOpp, "the OTF operating point did not converge");
+    QVERIFY(!pPOpp->WOpp(0).m_SpanDistrib.m_Ext.isEmpty());
+
+    m_pMainFrame->handleIOResults(false);
+    m_pXPlane->setPlane(pPlane);
+    m_pXPlane->setPolar(pPolar);
+    m_pXPlane->setPlaneOpp(pPOpp);
+    m_pXPlane->on3dView();
+
+    POpp3dCtrls *pCtrls = m_pXPlane->m_pPOpp3dCtrls;
+    QDir().mkpath("screens");
+    gl3dXPlaneView *pView = m_pXPlane->m_pgl3dXPlaneView;
+    pView->resize(1200, 800);
+    pView->on3dReset();   // fits the view to the Evis plane, which is larger than the fixture plane
+
+    auto grab = [&](int iOverlay, bool bBubbles, QString const &name) -> QImage
+    {
+        pCtrls->m_bBubbleLines = bBubbles;
+        pCtrls->setStripOverlay(iOverlay);
+        m_pXPlane->updateView();
+        QImage img = pView->grabFramebuffer();
+        if(img.isNull() || img.width()==0) return img;
+        QString const file = QString("screens/evis_%1.png").arg(name);
+        if(!img.save(file)) return QImage();
+        qDebug("screenshot %s (%dx%d)", qPrintable(QFileInfo(file).absoluteFilePath()), img.width(), img.height());
+        return img;
+    };
+
+    QImage const plain = grab(0, false, "3d_plain");
+    if(plain.isNull() || plain.width()==0)
+        QSKIP("QOpenGLWidget::grabFramebuffer returned a null image: no OpenGL context on this platform (offscreen)");
+
+    struct Shot {QString variable, file; bool bubbles;};
+    for(Shot const &shot : {Shot{"Laminar sep. top", "laminar_sep_top_bubbles", true}, Shot{"x_tr top", "xtr_top", false},
+                            Shot{"LESP", "lesp", false}, Shot{"Cl margin", "cl_margin", false},
+                            Shot{"Local sweep", "sweep", false}, Shot{"Flags", "flags", false}})
+    {
+        int const iOverlay = overlayIndex(shot.variable);
+        QVERIFY2(iOverlay>0, qPrintable("no overlay entry " + shot.variable));
+        QImage const img = grab(iOverlay, shot.bubbles, shot.file);
+        int const n = differentPixels(plain, img);
+        QVERIFY2(n>=MINOVERLAYPIXELS, qPrintable(QString("overlay %1 changes %2 px of the wing, expected >= %3")
+                                                 .arg(shot.variable).arg(n).arg(MINOVERLAYPIXELS)));
+    }
+    pCtrls->setStripOverlay(0);
+    pCtrls->m_bBubbleLines = false;
+
+    // the span distribution graphs, with the Cl margin on the first one
+    int iClMargin = -1;
+    for(int i=0; i<PlaneOpp::variableCount(); i++)
+        if(QString::fromStdString(PlaneOpp::variableName(i)).startsWith("Cl margin")) iClMargin = i;
+    QVERIFY2(iClMargin>=0, "no span graph variable Cl margin");
+    // only the new operating point, not the stored ones of the project's other polars
+    for(int i=0; i<Objects3d::nPOpps(); i++) Objects3d::POppAt(i)->setVisible(Objects3d::POppAt(i)==pPOpp);
+    m_pXPlane->onPlaneOppView();   // sets the tiles' variable sets: choose the variable after it
+    m_pXPlane->m_WingGraph.at(0)->setYVariable(0, iClMargin);
+    m_pXPlane->resetCurves();
+    m_pXPlane->updateView();
+    QApplication::processEvents();
+    Graph *pGraph = m_pXPlane->m_WingGraph.at(0);
+    QVERIFY(pGraph->curveCount()>0);
+    GraphWt *pGraphWt = m_pMainFrame->m_pPOppTiles->graphWt(pGraph);
+    QVERIFY2(pGraphWt, "no widget for the first span graph");
+    QImage const graphImg = pGraphWt->grab().toImage();
+    QVERIFY(!graphImg.isNull());
+    QVERIFY(graphImg.save("screens/evis_span_graph_cl_margin.png"));
+    QImage const tilesImg = m_pMainFrame->m_pPOppTiles->grab().toImage();
+    QVERIFY(tilesImg.save("screens/evis_span_graphs_all.png"));
+
+    // the dialog of the extensions with some options set
+    {
+        ViscExtDlg dlg(m_pMainFrame);
+        ViscExtOptions o;
+        o.m_bSweepCorrection = true;
+        o.m_bCaptureBL = true;
+        o.m_bStallDiagnostics = true;
+        o.m_LESPCrit = 0.25;
+        o.m_bTailWake = true;
+        dlg.setOptions(o);
+        dlg.show();
+        QApplication::processEvents();
+        QImage const dlgImg = dlg.grab().toImage();
+        QVERIFY(!dlgImg.isNull());
+        QVERIFY(dlgImg.save("screens/evis_viscext_dialog.png"));
+    }
 }
 
 

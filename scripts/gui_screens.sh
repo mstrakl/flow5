@@ -55,7 +55,7 @@ rm -rf "$OUT/screens"
 set +e
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$ROOT:$ROOT" -v "$OUT:$OUT" -v /tmp/.X11-unix:/tmp/.X11-unix \
-    -e DISPLAY="$DISP" -e QT_QPA_PLATFORM=xcb -w "$OUT" \
+    -e DISPLAY="$DISP" -e QT_QPA_PLATFORM=xcb ${FLOW5_TEST_EVIS:+-e FLOW5_TEST_EVIS} -w "$OUT" \
     -e LD_LIBRARY_PATH="$BIN/XFoil-lib:$BIN/flow5-lib:$BIN/flow5-io-lib" \
     "$IMAGE" "$BIN/tests/gui/tst_gui" "${FUNCS[@]}" >"$OUT/tst_gui.log" 2>&1
 RC=$?
