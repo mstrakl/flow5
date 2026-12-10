@@ -157,7 +157,7 @@ cli::Result cli::cmdInfo(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("info: "+err);
 
     ObjectGuard guard;
-    err = loadProjectFile(parsed.positionals.first());
+    err = loadProjectFile(parsed.positionals.first(), ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     Result r;

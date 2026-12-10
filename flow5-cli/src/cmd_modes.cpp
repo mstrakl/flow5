@@ -313,7 +313,7 @@ cli::Result cli::cmdModes(QStringList const &args, Context &ctx)
     }
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     Plane const *pPlane = Objects3d::plane(planeName.toStdString());

@@ -53,7 +53,7 @@ namespace
              "write the definition of a plane polar (the analysis, not its results) to a polar XML file (SI units)"},
             {"polar put", "polar put <project.fl5> <file.xml> --save <out.fl5> [--plane <name>] [--name <polar name>] [--replace] [--force]",
              "add a plane polar definition to a copy of the project (plane: --plane, else the one named in the XML); --replace replaces a polar of the same name and deletes its operating points"},
-            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--elastic <structure.json>] [--props <file.json>] [--log <file>] [--threads N] [--force]",
+            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--ext-clear] [--elastic <structure.json>] [--props <file.json>] [--log <file>] [--threads N] [--force]",
              "run a plane polar (T1 to T7, panel/VLM methods) at the given values on a copy of the project, as the GUI does; "
              "values: T1 and T2 and T3 alpha (deg), T4 speed (m/s), T5 beta (deg), T6 and T7 control parameter (dimensionless: T6 interpolates the polar's ranges from min (0) to max (1), T7 scales the flap settings); "
              "the JSON key 'variable' names it; --range includes the end value, --values are merged and sorted, a value already in the polar replaces that operating point; "
@@ -61,6 +61,10 @@ namespace
              "--strip-csv writes one row per (point, wing, strip) with the span distribution and the viscous extension columns; "
              "--bl-csv writes the boundary layers captured with --ext bl=1 (XFoil on-the-fly polars only), one row per (point, wing, strip, side, station); "
              "--ext sets the opt-in viscous extensions (keys sweep, diag, lesp_crit, bl, tailwake, tailwake_apply, decamber, hysteresis, bodybl, bodybl_xtr, prop, prop_forces, elastic, surrogate, ncrit_band=off|dlr, tu=<percent>|tunnel|calm|thermal|propwash; ncrit_band=dlr also runs the polar at the low and high Ncrit of Tu, stored as the polars \"<polar> Ncrit=<x>\", with a \"band\" per point and CL_lo..Cm_hi CSV columns; all off by default = upstream results; hysteresis=1 runs the values up, then down on a copy \"<polar> down\"; decamber=1 cannot be combined with --props; see meta/doc/viscous_extensions.md); "
+             "the run uses the viscous extension options stored with the polar: --ext changes only the keys it lists, --props and --elastic replace the stored propellers and "
+             "structure; --ext-clear starts from all off (upstream results) instead of the stored options; the effective options are stored with the polar in the --save project; "
+             "the JSON entry 'ext' lists them when they differ from the defaults, 'ext_source' says where they come from (polar, command line, polar+command line); "
+             "a conflict with a stored option is a usage error that names it; "
              "--props <file.json> turns on the EXPERIMENTAL propeller slipstream (not validated: trends only, not for design or stability; actuator disks, T1 to T5 polars with the quad or uniform-triangle panel methods) "
              "with the propellers of the file ({\"propellers\": [{\"hub_m\": [x,y,z], \"axis\": [-1,0,0], \"diameter_m\": D, \"hub_diameter_m\": d, \"rotation\": 1, \"thrust_N\": T, \"torque_Nm\": Q}]} or \"CT\", \"CP\", \"rpm\"; body axes x aft, y right, z up); "
              "thrust and torque are reported per point under 'propellers' and added to the forces only with --ext prop_forces=1; "

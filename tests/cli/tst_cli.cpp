@@ -384,6 +384,8 @@ class TestCli : public QObject
         void runPolarBodyBL();
         void runPolarHysteresisShape();
         void runPolarDecamberViscous();
+        void runPolarStoredExtOptions();
+        void loadWarningsReachTheJson();
         void modesRefusals();
 
         void foilNacaMatchesKnownValues();
@@ -821,8 +823,10 @@ void TestCli::polarGetPutKeepsEveryDigitThroughTheProject()
         pExpected->clearAVLCtrls();
         std::unique_ptr<PlanePolar> guardExpected(pExpected);
 
-        QString err = cli::loadProjectFile(out);
+        QStringList loadWarnings;
+        QString err = cli::loadProjectFile(out, loadWarnings);
         QVERIFY2(err.isEmpty(), qPrintable(err));
+        QVERIFY2(loadWarnings.isEmpty(), qPrintable(loadWarnings.join("; ")));
         PlanePolar *pSaved = Objects3d::wPolar(Objects3d::plane("Digits plane"), polarName.toStdString());
         QVERIFY(pSaved);
         QString diff = firstDifference(*pExpected, *pSaved);
@@ -1656,6 +1660,112 @@ void TestCli::runPolarDecamberViscous()
         if(f.at(iFlags).toInt() & StripExt::Decambered) nDec++;
     }
     QVERIFY(nDec>0);
+}
+
+
+void TestCli::runPolarStoredExtOptions()
+{
+    // the options of a run are stored with the polar by --save and used by the next run of the saved project
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QString props = path("stored_props.json");
+    {
+        QFile f(props);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"propellers": [{"name": "nose", "hub_m": [-0.15, 0, 0], "axis": [-1, 0, 0], "diameter_m": 0.3, "thrust_N": 4, "torque_Nm": 0.1}]})");
+    }
+    auto run = [&](QString const &project, QString const &out, QStringList const &extra)
+    {
+        return runCli(QStringList{"run-polar", project, "--plane", "Test plane", "--polar", "T1 polar", "--values", "4", "--save", out} + extra);
+    };
+    auto first = [](CliRun const &r, QString const &key) {return r.json["results"].toArray().first().toObject()[key].toDouble();};
+
+    // reference without options: no "ext" entry
+    CliRun plain = run(in, path("stored_plain.fl5"), {});
+    QVERIFY2(plain.json["ok"].toBool(), qPrintable(plain.err));
+    QVERIFY(!plain.json.contains("ext"));
+
+    // (a) a run with options, saved; the saved project's polar runs with the same options and results without --ext
+    QString const saved = path("stored_a.fl5");
+    CliRun ra = run(in, saved, {"--ext", "diag=1,lesp_crit=0.3", "--props", props});
+    QVERIFY2(ra.json["ok"].toBool(), qPrintable(ra.err));
+    QString const extA = ra.json["ext"].toString();
+    QVERIFY2(extA.contains("diag=1") && extA.contains("lesp_crit=0.3") && extA.contains("prop=1"), qPrintable(extA));
+    QCOMPARE(ra.json["ext_source"].toString(), QString("command line"));
+    QVERIFY(first(ra, "CL")!=first(plain, "CL"));   // the slipstream changes the lift
+    CliRun rb = run(saved, path("stored_b.fl5"), {});
+    QVERIFY2(rb.json["ok"].toBool(), qPrintable(rb.err));
+    QCOMPARE(rb.json["ext"].toString(), extA);
+    QCOMPARE(rb.json["ext_source"].toString(), QString("polar"));
+    QCOMPARE(rb.json["propellers"].toObject()["file"].toString(), QString("stored with the polar"));
+    QCOMPARE(first(rb, "CL"), first(ra, "CL"));
+    QCOMPARE(first(rb, "CD"), first(ra, "CD"));
+
+    // (b) --ext changes the keys it lists only
+    CliRun rc = run(saved, path("stored_c.fl5"), {"--ext", "lesp_crit=0.5"});
+    QVERIFY2(rc.json["ok"].toBool(), qPrintable(rc.err));
+    QString extC = extA;
+    extC.replace("lesp_crit=0.3", "lesp_crit=0.5");
+    QCOMPARE(rc.json["ext"].toString(), extC);
+    QCOMPARE(rc.json["ext_source"].toString(), QString("polar+command line"));
+    // and stores them: a run of that project has them
+    CliRun rc2 = run(path("stored_c.fl5"), path("stored_c2.fl5"), {});
+    QCOMPARE(rc2.json["ext"].toString(), extC);
+
+    // (c) --ext-clear: upstream results, the stored options are reported as ignored
+    CliRun rd = run(saved, path("stored_d.fl5"), {"--ext-clear"});
+    QVERIFY2(rd.json["ok"].toBool(), qPrintable(rd.err));
+    QVERIFY(!rd.json.contains("ext"));
+    QCOMPARE(first(rd, "CL"), first(plain, "CL"));
+    QCOMPARE(first(rd, "CD"), first(plain, "CD"));
+    QVERIFY2(QJsonDocument(rd.json["warnings"].toArray()).toJson().contains("--ext-clear"), qPrintable(rd.err));
+    CliRun rd2 = run(path("stored_d.fl5"), path("stored_d2.fl5"), {});
+    QVERIFY(!rd2.json.contains("ext"));
+
+    // (f) a command line option that conflicts with a stored one: usage error naming the stored option, nothing saved
+    QString const outF = path("stored_f.fl5");
+    CliRun rf = run(saved, outF, {"--ext", "decamber=1"});
+    QCOMPARE(rf.code, cli::EXIT_USAGE);
+    QString errF = rf.json["error"].toString();
+    QVERIFY2(errF.contains("decamber=1 cannot be combined with prop=1") && errF.contains("prop=1 from the options stored with the polar"), qPrintable(errF));
+    QVERIFY(!QFileInfo::exists(outF));
+    rf = run(saved, outF, {"--elastic", path("missing_structure.json")});
+    QCOMPARE(rf.code, cli::EXIT_USAGE);
+    QString structure = path("stored_structure.json");
+    {
+        QFile f(structure);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"wings": [{"name": "Main wing", "y_m": [0, 1], "GJ_Nm2": 20, "EI_Nm2": 50}]})");
+    }
+    rf = run(saved, outF, {"--elastic", structure});
+    QCOMPARE(rf.code, cli::EXIT_USAGE);
+    errF = rf.json["error"].toString();
+    QVERIFY2(errF.contains("--elastic cannot be combined") && errF.contains("prop=1 from the options stored with the polar"), qPrintable(errF));
+    QVERIFY(!QFileInfo::exists(outF));
+    // the same with the stored option overridden: no conflict
+    rf = run(saved, outF, {"--ext", "decamber=1,prop=0"});
+    QVERIFY2(rf.json["ok"].toBool(), qPrintable(rf.err));
+    QVERIFY(rf.json["ext"].toString().contains("decamber=1"));
+}
+
+
+void TestCli::loadWarningsReachTheJson()
+{
+    // a loader warning (here: unknown trailing data after the project) is reported in the "warnings" of the JSON
+    QString in = path("trailing.fl5");
+    saveEmptyPolarsProject(in);
+    CliRun r = runCli({"info", in});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(r.json["warnings"].toArray().isEmpty());
+    {
+        QFile f(in);
+        QVERIFY(f.open(QIODevice::Append));
+        f.write("not a fork block");
+    }
+    r = runCli({"info", in});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QByteArray const warnings = QJsonDocument(r.json["warnings"].toArray()).toJson();
+    QVERIFY2(warnings.contains("trailing.fl5") && warnings.contains("unknown trailing data"), warnings.constData());
 }
 
 

@@ -110,7 +110,7 @@ cli::Result cli::cmdPlaneGet(QStringList const &args, Context &ctx)
         return fail(QString("the output file %1 exists; use --force to overwrite it").arg(outPath));
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     Plane const *pPlane = Objects3d::plane(planeName);
@@ -161,7 +161,7 @@ cli::Result cli::cmdPlanePut(QStringList const &args, Context &ctx)
         return fail(QString("--save file %1 exists; use --force to overwrite it").arg(savePath));
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     std::string log;

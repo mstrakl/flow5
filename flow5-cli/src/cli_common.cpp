@@ -26,11 +26,13 @@
 #include <cmath>
 #include <filesystem>
 
+#include <QDataStream>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 
 #include <api/api.h>
+#include <api/fileio.h>
 #include <api/fl5core.h>
 #include <api/foil.h>
 #include <api/flow5-io.h>
@@ -136,7 +138,20 @@ cli::ObjectGuard::ObjectGuard()  {globals::deleteObjects();}
 cli::ObjectGuard::~ObjectGuard() {globals::deleteObjects();}
 
 
-QString cli::loadProjectFile(QString const &path)
+namespace
+{
+    /** True if a line of the loader's log reports a problem; the other lines are progress messages */
+    bool isLoadProblem(QString const &line)
+    {
+        static QStringList const words = {"warning", "error", "corrupt", "skipped", "ignored", "newer version", "unknown"};
+        QString const low = line.toLower();
+        for(QString const &w : words) if(low.contains(w)) return true;
+        return false;
+    }
+}
+
+
+QString cli::loadProjectFile(QString const &path, QStringList &warnings)
 {
     QFileInfo fi(path);
     if(!fi.exists())      return QString("project file not found: %1").arg(path);
@@ -144,9 +159,20 @@ QString cli::loadProjectFile(QString const &path)
 
     globals::deleteObjects(); // the loader appends to the object stores
 
-    std::string log;
-    if(!io::loadProject(path.toStdString(), log))
-        return QString("could not load the project %1: %2").arg(path, QString::fromStdString(log).trimmed());
+    // the sequence of io::loadProject(), flow5-io.cpp:98, with FileIO used directly to collect its messages, which
+    // io::loadProject() discards: the warnings of the fork block (fl5forkblock.h) must reach the user
+    QFile fp(path);
+    if(!fp.open(QIODevice::ReadOnly)) return QString("could not open the project %1 for reading: %2").arg(path, fp.errorString());
+    QDataStream ar(&fp);
+    QString log;
+    FileIO loader;
+    QObject::connect(&loader, &FileIO::displayMessage, [&log](QString const &msg) {log += msg;});
+    bool const bLoaded = loader.serializeProjectFl5(ar, false);
+    fp.close();
+
+    if(!bLoaded) return QString("could not load the project %1: %2").arg(path, log.trimmed());
+    for(QString const &line : log.split('\n'))
+        if(isLoadProblem(line)) warnings.append(QString("loading %1: %2").arg(fi.fileName(), line.trimmed()));
     return QString();
 }
 

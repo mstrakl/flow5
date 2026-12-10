@@ -49,6 +49,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMap>
 #include <QStringList>
 
 #include <api/elasticio.h>
@@ -382,16 +383,113 @@ namespace
         return std::isfinite(v) ? QString::number(v, 'g', 17) : QString();
     }
 
-    /** The task set-up of PlaneAnalysisDlg::analyze(), planeanalysisdlg.cpp:336 */
-    void setupTask(PlaneTask &task, Plane *pPlane, PlanePolar *pPolar, std::vector<double> const &values, ViscExtOptions const &viscExt)
+    /** The task set-up of PlaneAnalysisDlg::analyze(), planeanalysisdlg.cpp:336; the task takes the polar's viscous extension options */
+    void setupTask(PlaneTask &task, Plane *pPlane, PlanePolar *pPolar, std::vector<double> const &values)
     {
         task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
-        task.setObjects(pPlane, pPolar);
-        task.setViscExt(viscExt);            // after setObjects, which copies the polar's options: the command line options replace them
+        task.setObjects(pPlane, pPolar);     // copies the polar's viscous extension options, set to the effective options before
         task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
         if(pPolar->isType6())      task.setCtrlOppList(values);
         else if(pPolar->isType7()) task.setStabOppList(values);
         else                       task.setOppList(values);
+    }
+
+    /** The keys of a "key=value,..." string, trimmed; the syntax is checked by ViscExtOptions::fromKeyValues() */
+    QStringList extKeysOf(QString const &keyvalues)
+    {
+        QStringList keys;
+        for(QString const &item : keyvalues.split(',', Qt::SkipEmptyParts))
+        {
+            int const eq = item.indexOf('=');
+            keys.append((eq<0 ? item : item.left(eq)).trimmed());
+        }
+        return keys;
+    }
+
+    /**
+     * The viscous extension options of a run: the options stored with the polar (none with --ext-clear), changed by the
+     * command line (--ext keys, --props, --elastic), and where the active ones come from, for the messages
+     */
+    struct EffectiveExt
+    {
+        ViscExtOptions opts;
+        QMap<QString, QString> fromPolar;   /**< key -> "key=value" of the active options taken from the polar's stored options */
+        bool bStoredUsed = false;           /**< the polar has stored options other than the defaults, and they were used */
+        bool bCommandLine = false;          /**< --ext, --props or --elastic was given */
+
+        /** @returns "" or a note naming those of the keys whose value comes from the options stored with the polar */
+        QString note(QStringList const &keys) const
+        {
+            QStringList items;
+            for(QString const &k : keys) if(fromPolar.contains(k)) items.append(fromPolar.value(k));
+            if(items.isEmpty()) return QString();
+            return QString(" [%1 from the options stored with the polar; change it with --ext or ignore the stored options with --ext-clear]")
+                   .arg(items.join(", "));
+        }
+
+        /** the "ext_source" entry of the JSON output */
+        QString source() const
+        {
+            if(bStoredUsed && bCommandLine) return "polar+command line";
+            return bStoredUsed ? "polar" : "command line";
+        }
+    };
+
+    /**
+     * Applies the command line options on top of the stored options and checks the combination.
+     * @param pProps, pElastic the content of --props and --elastic, nullptr if not given
+     * @returns an error message (a usage error), or an empty string
+     */
+    QString makeEffectiveExt(ViscExtOptions const &stored, QString const &extText, std::vector<PropDef> const *pProps,
+                             ElasticModel const *pElastic, EffectiveExt &ext)
+    {
+        ext.opts = stored;
+        ext.bStoredUsed = stored!=ViscExtOptions();
+        ext.bCommandLine = !extText.isEmpty() || pProps || pElastic;
+
+        // the active stored options that the command line does not set
+        QStringList cmdKeys = extKeysOf(extText);
+        if(pProps)   cmdKeys.append("prop");
+        if(pElastic) cmdKeys.append("elastic");
+        auto fromStored = [&](bool bActive, QString const &key, QString const &value)
+        {
+            if(bActive && !cmdKeys.contains(key)) ext.fromPolar.insert(key, key+"="+value);
+        };
+        fromStored(stored.m_DecamberMode!=0,  "decamber",    QString::number(stored.m_DecamberMode));
+        fromStored(stored.m_bPropSlipstream,  "prop",        "1");
+        fromStored(stored.m_bPropForces,      "prop_forces", "1");
+        fromStored(stored.m_bAeroelastic,     "elastic",     "1");
+        fromStored(stored.m_NcritBand!=ViscExtOptions::NcritBandOff, "ncrit_band", "dlr");
+
+        if(!extText.isEmpty())
+        {
+            std::string exterr;
+            // the syntax was checked before the project was loaded: a refusal here is a conflict with a stored option
+            if(!ext.opts.fromKeyValues(extText.toStdString(), exterr))
+                return "--ext: " + QString::fromStdString(exterr) + ext.note({"decamber", "prop"});
+        }
+        if(pProps)
+        {
+            ext.opts.m_Props = *pProps;
+            ext.opts.m_bPropSlipstream = true;
+        }
+        if(pElastic)
+        {
+            ext.opts.m_Elastic = *pElastic;
+            ext.opts.m_bAeroelastic = true;
+        }
+
+        ViscExtOptions const &o = ext.opts;
+        if(o.m_Props.empty() && (o.m_bPropSlipstream || o.m_bPropForces))
+            return "--ext prop=1 or prop_forces=1 needs the propellers: give --props <file.json>" + ext.note({"prop", "prop_forces"});
+        if(o.m_DecamberMode!=0 && o.m_bPropSlipstream)
+            return "--ext decamber=1 cannot be combined with --props (the decambering does not include the propeller slipstream)" + ext.note({"decamber", "prop"});
+        if(o.m_bAeroelastic && o.m_Elastic.isEmpty())
+            return "--ext elastic=1 needs the wing stiffness file: give --elastic <structure.json>" + ext.note({"elastic"});
+        if(o.m_bAeroelastic && (o.m_DecamberMode!=0 || o.m_bPropSlipstream))
+            return "--elastic cannot be combined with --ext decamber=1 or with --props: their loops replace the solution the aeroelastic loop builds on (not implemented)"
+                   + ext.note({"elastic", "decamber", "prop"});
+        return QString();
     }
 
     /** The log of a task that has run: it queues the messages when nobody reads them */
@@ -430,7 +528,7 @@ namespace
      * that name is replaced, with its points. The source polar is not changed.
      */
     BandRun runBandPolar(Plane *pPlane, PlanePolar const &source, double ncrit, std::vector<double> const &values,
-                         ViscExtOptions const &viscExt, QString &taskLog, cli::Context &ctx)
+                         QString &taskLog, cli::Context &ctx)
     {
         std::unique_ptr<PlanePolar> pNew = ncritband::makeBandPolar(source, ncrit);
         BandRun run;
@@ -448,7 +546,7 @@ namespace
         prepareMesh(*pPlane, *pBand);
 
         PlaneTask task;
-        setupTask(task, pPlane, pBand, values, viscExt);
+        setupTask(task, pPlane, pBand, values);   // the band polar has the source's options without the band, ncritband.cpp
         task.setAnalysisStatus(xfl::RUNNING);
         task.run();
         taskLog += QString("\n--- Ncrit band run: polar '%1' ---\n").arg(run.polarName) + takeTaskLog(task);
@@ -482,7 +580,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     ParsedArgs parsed;
-    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv", "--props", "--elastic"}, {"--force"}, parsed);
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv", "--props", "--elastic"}, {"--force", "--ext-clear"}, parsed);
     if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
     if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
     if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
@@ -496,36 +594,31 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         nThreads = parsed.options.value("--threads").toInt(&bOk);
         if(!bOk || nThreads<1 || nThreads>MAX_THREADS) err = QString("--threads must be an integer from 1 to %1 (found '%2')").arg(MAX_THREADS).arg(parsed.options.value("--threads"));
     }
-    // viscous extensions: all off unless given; they replace the options stored with the polar
-    ViscExtOptions viscExt;
-    if(err.isEmpty() && parsed.options.contains("--ext"))
+    // viscous extensions: the options stored with the polar (none with --ext-clear), changed by --ext, --props and --elastic;
+    // the files and the --ext syntax are checked here, the combination with the stored options once the polar is loaded
+    bool const bExtClear = parsed.hasFlag("--ext-clear");
+    QString const extText = parsed.options.value("--ext");
+    if(err.isEmpty() && !extText.isEmpty())
     {
+        ViscExtOptions check;
         std::string exterr;
-        if(!viscExt.fromKeyValues(parsed.options.value("--ext").toStdString(), exterr)) err = "--ext: " + QString::fromStdString(exterr);
+        if(!check.fromKeyValues(extText.toStdString(), exterr)) err = "--ext: " + QString::fromStdString(exterr);
     }
-    // propeller slipstream: the propellers are defined in a JSON file; --props turns the slipstream on
+    // propeller slipstream: the propellers are defined in a JSON file; --props replaces the stored propellers and turns the slipstream on
+    std::vector<PropDef> cmdProps;
     if(err.isEmpty() && parsed.options.contains("--props"))
     {
         QString properr;
-        if(!propjson::readFile(parsed.options.value("--props"), viscExt.m_Props, properr)) err = "--props: " + properr;
-        else if(viscExt.m_Props.empty()) err = "--props: the file defines no propeller";
-        else viscExt.m_bPropSlipstream = true;
+        if(!propjson::readFile(parsed.options.value("--props"), cmdProps, properr)) err = "--props: " + properr;
+        else if(cmdProps.empty()) err = "--props: the file defines no propeller";
     }
-    if(err.isEmpty() && viscExt.m_Props.empty() && (viscExt.m_bPropSlipstream || viscExt.m_bPropForces))
-        err = "--ext prop=1 or prop_forces=1 needs the propellers: give --props <file.json>";
-    if(err.isEmpty() && viscExt.m_DecamberMode!=0 && viscExt.m_bPropSlipstream)
-        err = "--ext decamber=1 cannot be combined with --props (the decambering does not include the propeller slipstream)";
-    // item 15: the structure file turns the aeroelastic option on
+    // item 15: the structure file replaces the stored one and turns the aeroelastic option on
+    ElasticModel cmdElastic;
     if(err.isEmpty() && parsed.options.contains("--elastic"))
     {
         QString elasticErr;
-        if(io::readElasticModel(parsed.options.value("--elastic"), viscExt.m_Elastic, elasticErr)) viscExt.m_bAeroelastic = true;
-        else err = "--elastic: " + elasticErr;
+        if(!io::readElasticModel(parsed.options.value("--elastic"), cmdElastic, elasticErr)) err = "--elastic: " + elasticErr;
     }
-    if(err.isEmpty() && viscExt.m_bAeroelastic && viscExt.m_Elastic.isEmpty())
-        err = "--ext elastic=1 needs the wing stiffness file: give --elastic <structure.json>";
-    if(err.isEmpty() && viscExt.m_bAeroelastic && (viscExt.m_DecamberMode!=0 || viscExt.m_bPropSlipstream))
-        err = "--elastic cannot be combined with --ext decamber=1 or with --props: their loops replace the solution the aeroelastic loop builds on (not implemented)";
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     QStringList merged;
@@ -556,7 +649,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     }
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     Plane *pPlane = Objects3d::plane(planeName.toStdString());
@@ -566,6 +659,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!pPolar)
         return fail(QString("polar '%1' not found for plane '%2'; available polars: %3").arg(polarName, planeName, polarNamesList(pPlane->name())));
 
+    // the effective viscous extension options; checked as a whole, as the command line options alone were before
+    EffectiveExt ext;
+    err = makeEffectiveExt(bExtClear ? ViscExtOptions() : pPolar->viscExt(), extText,
+                           parsed.options.contains("--props") ? &cmdProps : nullptr,
+                           parsed.options.contains("--elastic") ? &cmdElastic : nullptr, ext);
+    if(!err.isEmpty()) return usageError("run-polar: "+err);
+    if(bExtClear && pPolar->viscExt()!=ViscExtOptions())
+        ctx.warnings.append(QString("--ext-clear: the options stored with the polar (%1) are ignored and replaced in the saved project")
+                            .arg(QString::fromStdString(pPolar->viscExt().toString())));
+    ViscExtOptions const &viscExt = ext.opts;
+
     VariableInfo var;
     if(pPolar->isType8())
         return fail(QString("polar '%1' is of type T8, which needs (alpha, beta, speed) triples; run-polar supports T1 to T7").arg(polarName));
@@ -574,7 +678,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!pPolar->isPanelMethod())
         return fail(QString("polar '%1' uses the LLT method, which run-polar does not support (panel and VLM methods only)").arg(polarName));
     if(viscExt.m_bAeroelastic && (!pPolar->isType123() || pPolar->isTriLinearMethod()))
-        return fail(QString("polar '%1': the aeroelastic option (--elastic) is implemented for T1, T2 and T3 polars with the VLM, quad panel or uniform triangle methods only").arg(polarName));
+        return fail(QString("polar '%1': the aeroelastic option (--elastic) is implemented for T1, T2 and T3 polars with the VLM, quad panel or uniform triangle methods only%2")
+                    .arg(polarName, ext.note({"elastic"})));
     if(pPolar->planeName()!=pPlane->name())
         return fail(QString("polar '%1' belongs to plane '%2', not '%3'").arg(polarName, QString::fromStdString(pPolar->planeName()), planeName));
 
@@ -584,8 +689,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(bBand)
     {
         std::string why;
-        if(!ncritband::isApplicable(*pPolar, why)) return fail(QString::fromStdString(why));
-        if(!ncritband::computeBand(viscExt.m_Tu_pct, pPolar->NCrit(), band, why)) return fail(QString::fromStdString(why));
+        if(!ncritband::isApplicable(*pPolar, why)) return fail(QString::fromStdString(why) + ext.note({"ncrit_band"}));
+        if(!ncritband::computeBand(viscExt.m_Tu_pct, pPolar->NCrit(), band, why)) return fail(QString::fromStdString(why) + ext.note({"ncrit_band"}));
         if(band.m_bClamped) ctx.warnings.append(QString::fromStdString(band.m_Message));
         ctx.err << "Ncrit band at Tu = " << band.m_Tu_pct << " %: low " << band.m_Low << ", nominal " << band.m_Nominal
                 << ", high " << band.m_High << " (Mack " << band.m_Mack << ")\n";
@@ -611,6 +716,9 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     int nPOppsBefore = countPolarPOpps(pPlane->name(), pPolar->name());
     int nRowsBefore = pPolar->dataSize();
 
+    // the effective options are written into the polar: the task takes them from it, and --save stores them with the results
+    pPolar->setViscExt(viscExt);
+
     // the same polar, plane and settings as the GUI would use
     refreshPolarFromPlane(*pPlane, *pPolar, ctx);
     prepareMesh(*pPlane, *pPolar);
@@ -627,7 +735,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     Task3d::setCancelled(false);
     TriMesh::setCancelled(false);
     PlaneTask task;
-    setupTask(task, pPlane, pPolar, values, viscExt);
+    setupTask(task, pPlane, pPolar, values);
 
     // PanelAnalysis::s_MaxThreads is global: restored after the run
     if(nThreads>0) PanelAnalysis::setMaxThreadCount(nThreads);
@@ -647,8 +755,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     {
         ctx.err << "running the Ncrit band polars\n";
         ctx.err.flush();
-        bandLow  = runBandPolar(pPlane, *pPolar, band.m_Low,  values, viscExt, taskLog, ctx);
-        bandHigh = runBandPolar(pPlane, *pPolar, band.m_High, values, viscExt, taskLog, ctx);
+        bandLow  = runBandPolar(pPlane, *pPolar, band.m_Low,  values, taskLog, ctx);
+        bandHigh = runBandPolar(pPlane, *pPolar, band.m_High, values, taskLog, ctx);
         prepareMesh(*pPlane, *pPolar);   // the plane's meshes as for the main polar again
     }
 
@@ -660,13 +768,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         pDown->duplicateSpec(pPolar);
         pDown->setPlaneName(pPlane->name());
         pDown->setName(downName.toStdString());
+        // the copy has the effective options (duplicateSpec); it is one sweep, a run of it does not make a copy of the copy
+        ViscExtOptions downExt = pDown->viscExt();
+        downExt.m_bHysteresis = false;
+        pDown->setViscExt(downExt);
         Objects3d::insertPlPolar(pDown); // owned by the object store from here
         refreshPolarFromPlane(*pPlane, *pDown, ctx);
         prepareMesh(*pPlane, *pDown);
         Task3d::setCancelled(false);
         TriMesh::setCancelled(false);
         std::vector<double> const valuesDown(values.rbegin(), values.rend());
-        setupTask(taskDown, pPlane, pDown, valuesDown, viscExt);
+        setupTask(taskDown, pPlane, pDown, valuesDown);
         std::vector<double> d1, d2;
         task.decamberState(d1, d2);
         taskDown.setDecamberStart(d1, d2); // continuation from the last point of the up sweep
@@ -1007,11 +1119,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     variable["meaning"] = var.meaning;
     r.json["variable"] = variable;
     r.json["viscous"] = pPolar->isViscous();
-    if(viscExt.anyActive()) r.json["ext"] = QString::fromStdString(viscExt.toString());
+    if(viscExt!=ViscExtOptions())
+    {
+        // the effective options, stored with the polar in the saved project
+        r.json["ext"] = QString::fromStdString(viscExt.toString());
+        r.json["ext_source"] = ext.source();
+    }
     if(viscExt.propActive())
     {
         QJsonObject p;
-        p["file"] = QFileInfo(parsed.options.value("--props")).absoluteFilePath();
+        if(parsed.options.contains("--props")) p["file"] = QFileInfo(parsed.options.value("--props")).absoluteFilePath();
+        else p["file"] = "stored with the polar";
         p["count"] = int(viscExt.m_Props.size());
         p["forces_included"] = viscExt.m_bPropForces;
         p["cdi_valid"] = false;

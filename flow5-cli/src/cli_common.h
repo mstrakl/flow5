@@ -99,8 +99,11 @@ namespace cli
         ~ObjectGuard();
     };
 
-    /** Loads a project into the (emptied) object stores. @return an error message, or an empty string on success */
-    QString loadProjectFile(QString const &path);
+    /**
+     * Loads a project into the (emptied) object stores. The loader's warnings (e.g. a corrupt or newer viscous extension
+     * block) are appended to warnings. @return an error message, or an empty string on success
+     */
+    QString loadProjectFile(QString const &path, QStringList &warnings);
 
     /** Names of the planes in the object stores, for error messages */
     QString planeNamesList();

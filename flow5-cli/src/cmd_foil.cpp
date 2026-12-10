@@ -204,7 +204,7 @@ namespace
 
         if(!baseProject.isEmpty())
         {
-            QString err = loadProjectFile(baseProject);
+            QString err = loadProjectFile(baseProject, ctx.warnings);
             if(!err.isEmpty()) return fail(err);
         }
 
@@ -778,7 +778,7 @@ namespace
         }
 
         ObjectGuard guard;
-        err = loadProjectFile(p.positionals.first());
+        err = loadProjectFile(p.positionals.first(), ctx.warnings);
         if(!err.isEmpty()) return fail(err);
         Foil const *pFoil = Objects2d::foil(p.options.value("--foil").toStdString());
         if(!pFoil)
@@ -923,7 +923,7 @@ namespace
         if(QFileInfo::exists(datPath) && !p.hasFlag("--force")) return fail(QString("the output file %1 exists; use --force to overwrite it").arg(datPath));
 
         ObjectGuard guard;
-        err = loadProjectFile(p.positionals.first());
+        err = loadProjectFile(p.positionals.first(), ctx.warnings);
         if(!err.isEmpty()) return fail(err);
         Foil const *pFoil = Objects2d::foil(p.options.value("--foil").toStdString());
         if(!pFoil)

@@ -111,7 +111,7 @@ cli::Result cli::cmdPolarGet(QStringList const &args, Context &ctx)
         return fail(QString("the output file %1 exists; use --force to overwrite it").arg(outPath));
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     Plane const *pPlane = Objects3d::plane(planeName.toStdString());
@@ -167,7 +167,7 @@ cli::Result cli::cmdPolarPut(QStringList const &args, Context &ctx)
         return usageError("polar put: --name is empty");
 
     ObjectGuard guard;
-    err = loadProjectFile(projectPath);
+    err = loadProjectFile(projectPath, ctx.warnings);
     if(!err.isEmpty()) return fail(err);
 
     // same call sequence as BatchXmlDlg::readXmlWPolarFile(), batchxmldlg.cpp:943, and io::importAnalysisFromXML(), flow5-io.cpp:1176
