@@ -597,24 +597,25 @@ double Polar::getCm0() const
 
 double Polar::getZeroLiftAngle() const
 {
-    double Clmin =  1000.0;
-    double Clmax = -1000.0;
-    for (unsigned int i=0; i<m_Cl.size(); i++)
+    /* fork fix (docs/upstream_issues.md U2): upstream took the first point with Cl>=0 from the low-alpha end and
+     * extrapolated from it and the next point. XFoil polars can contain a spurious branch with Cl>0 in the negative
+     * stall region (EvisMk2 NACA 4412, Re 160k-500k: -13.5 deg instead of -4 deg). The zero-lift angle is now the
+     * upward crossing (Cl<0 then Cl>=0, alpha increasing) nearest to alpha=0, interpolated between the two points
+     * that bracket it. Returns 0 if the polar has no such crossing, as before. */
+    double Alpha0 = 0.0;
+    bool bFound = false;
+    for (unsigned int k=1; k<m_Cl.size() && k<m_Alpha.size(); k++)
     {
-        Clmin = std::min(Clmin, m_Cl.at(i));
-        Clmax = std::max(Clmax, m_Cl.at(i));
+        double const cl0 = m_Cl.at(k-1), cl1 = m_Cl.at(k);
+        double const a0 = m_Alpha.at(k-1), a1 = m_Alpha.at(k);
+        if(!(cl0<0.0) || !(cl1>=0.0) || !(a1>a0)) continue;
+        double const crossing = a0 + (a1-a0)*(0.0-cl0)/(cl1-cl0);
+        if(!bFound || fabs(crossing)<fabs(Alpha0))
+        {
+            Alpha0 = crossing;
+            bFound = true;
+        }
     }
-    if(!(Clmin<0.0) || !(Clmax>0.0)) return 0.0;
-
-    unsigned int k=0;
-
-    while (m_Cl.at(k)<0.0)
-    {
-        if(k+1>=m_Cl.size()) return 0.0; // error
-        k++;
-    }
-    if(k+1>=m_Alpha.size()) return 0.0;
-    double Alpha0 = m_Alpha.at(k) + (m_Alpha.at(k+1)-m_Alpha.at(k))*(0.0-m_Cl.at(k))/(m_Cl.at(k+1)-m_Cl.at(k));
     return Alpha0;
 }
 

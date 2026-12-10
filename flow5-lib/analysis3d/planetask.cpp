@@ -664,6 +664,8 @@ void PlaneTask::loop()
         else
         {
             traceStdLog(std::format("\nPropeller slipstream applied: {:d} propeller(s), actuator disk model\n", int(m_ViscExt.m_Props.size())));
+            traceStdLog("   EXPERIMENTAL: propeller slipstream results are not validated (Cm with swirl unexplained, CDi invalid); "
+                        "use for qualitative trends only, not for design or stability decisions\n");
             if(m_bDerivatives)          traceStdLog("   Note: the stability derivatives are computed without the slipstream\n");
             if(m_pPlPolar->isViscous() && !m_pPlPolar->isViscInterpolated())
                 traceStdLog("   Note: the on-the-fly XFoil viscous drag does not use the slipstream's local speed\n");
@@ -1579,6 +1581,10 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
                 pWing->computeViscousForces(m_pPlPolar, alpha, beta, m_SpanDistFF[iw], m_PartAF[iw]);
                 m_AF.addProfileDrag(m_PartAF.at(iw).profileDrag());           //N/q
                 m_AF.addMv(m_PartAF.at(iw).Mv());                             //N.m/q
+
+                // fork fix (docs/upstream_issues.md U1): upstream never advanced the plane station counter here, so the
+                // alpha-driven lookups of wing 2+ read wing 1's virtual twist m_gamma
+                iStation += pWing->nStations();
             }
         }
         if(m_pPlPolar->isViscous() && m_ViscExt.m_bStallDiagnostics)
@@ -2188,6 +2194,13 @@ bool PlaneTask::T7Loop()
     std::string log, strange;
 
     traceStdLog("\nSolving the problem... \n\n");
+
+    if(m_ViscExt.m_bTailWake && m_ViscExt.m_bTailWakeApply)
+    {
+        traceStdLog("Note: tailwake_apply scales the tail forces of the trimmed point only (eta_t); it is NOT included in the stability "
+                    "derivatives, the neutral point or the modes\n\n");
+        m_bWarning = true;
+    }
 
     m_pPA->m_nStations = m_pPlane->nStations();// for assertion checks only?
 

@@ -488,6 +488,8 @@ class TestFlow5Lib : public QObject
         void cleanup() {globals::deleteObjects();}  // the object stores are global
 
         void t1PolarHasOnePointPerOperatingPoint();
+        void zeroLiftAngleIgnoresSpuriousStallBranch();
+        void viscousLoopSecondWingUsesItsOwnTwist();
         void t7PolarComputesTheModes();
         void taskWithTheWrongListReportsAnError();
         void deletePlanePolarDeletesItsOperatingPoints();
@@ -3301,6 +3303,108 @@ void TestFlow5Lib::surrogateFallbackOnTheFly()
            nIdentical, nRecovered, int(alphas.size()-on.size()));
     QVERIFY(nIdentical>0);
     QVERIFY2(nRecovered>0, "no point was discarded without the surrogate and recovered with it: the test case no longer makes XFoil fail");
+}
+
+
+void TestFlow5Lib::zeroLiftAngleIgnoresSpuriousStallBranch()
+{
+    auto zeroLiftAngle = [](std::vector<double> const &alpha, std::vector<double> const &cl)
+    {
+        Polar polar;
+        polar.setType(xfl::T1POLAR);
+        polar.setReynolds(100000.0);
+        for(size_t i=0; i<alpha.size(); i++)
+            polar.addPoint(alpha.at(i), 0.01, 0.01, cl.at(i), -0.05, 0, 0, 100000.0, 0.3, 0, 0.5, 0.7, 1, 1, 1, 1);
+        return polar.getZeroLiftAngle();
+    };
+
+    // clean, slightly non-linear polar: the crossing is interpolated between (-2, -0.1) and (0, 0.1), at -1 deg.
+    // Extrapolating from the two points above zero, (0, 0.1) and (2, 0.4), would give -2/3 deg.
+    double const clean = zeroLiftAngle({-4.0, -2.0, 0.0, 2.0, 4.0}, {-0.4, -0.1, 0.1, 0.4, 0.7});
+    QVERIFY2(std::abs(clean+1.0)<1.e-9, qPrintable(QString::number(clean, 'g', 12)));
+
+    // spurious Cl>=0 branch in the negative stall region (EvisMk2 NACA 4412 XFoil polars): the real crossing, between
+    // (-6, -0.10) and (-4, 0.02), is at -6 + 2*0.10/0.12 deg; the spurious upward crossing at -13.5..-16 deg is ignored
+    double const spurious = zeroLiftAngle({-17.5, -16.0, -13.5, -9.5, -8.5, -6.0, -4.0, -2.0, 0.0, 4.0},
+                                          {-0.48, -0.075, 0.001, 0.105, -0.27, -0.10, 0.02, 0.22, 0.43, 0.85});
+    QVERIFY2(std::abs(spurious-(-6.0+2.0*0.10/0.12))<1.e-9, qPrintable(QString::number(spurious, 'g', 12)));
+
+    // no upward crossing: all positive, all negative, empty
+    QCOMPARE(zeroLiftAngle({0.0, 2.0, 4.0}, {0.1, 0.3, 0.5}), 0.0);
+    QCOMPARE(zeroLiftAngle({0.0, 2.0, 4.0}, {-0.5, -0.3, -0.1}), 0.0);
+    QCOMPARE(zeroLiftAngle({}, {}), 0.0);
+}
+
+
+void TestFlow5Lib::viscousLoopSecondWingUsesItsOwnTwist()
+{
+    // Regression, upstream_issues U1: in the viscous drag loop the station counter was not advanced from wing to wing, so the
+    // elevator's Cd lookup read the virtual twist of the main wing's stations. The strip Cd of the elevator must be the Cd
+    // of its own foil at alpha_0 + Cl/2pi - own virtual twist.
+    PlaneXfl *pPlane = fixture::makePlane("Twist plane");
+    // lift slopes below 2pi (0.1097 per deg) and different for the two foils, so that the virtual twist is non-zero and differs
+    for(auto const &fp : {std::make_pair(std::string("NACA 2412"), 0.08), std::make_pair(std::string("NACA 0009"), 0.06)})
+    {
+        for(double Re : {50000.0, 500000.0})
+        {
+            Polar *pFoilPolar = new Polar;
+            pFoilPolar->setType(xfl::T1POLAR);
+            pFoilPolar->setFoilName(fp.first);
+            pFoilPolar->setName("Synthetic " + std::to_string(int(Re)));
+            pFoilPolar->setReynolds(Re);
+            for(double a=-10.0; a<=16.0; a+=1.0)
+            {
+                double const cd = 0.01 + 0.0005*a*a;
+                pFoilPolar->addPoint(a, cd, cd, fp.second*(a+2.0), -0.05, 0, 0, Re, 0.3, 0, 0.5, 0.7, 1, 1, 1, 1);
+            }
+            Objects2d::appendPolar(pFoilPolar);
+        }
+    }
+    PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T6POLAR, "Visc loop T6");
+    pPolar->setVelocity(10.0); // m/s
+    pPolar->setViscous(true);
+    pPolar->setViscOnTheFly(false);
+    pPolar->setViscFromCl(false);
+    pPolar->setViscousLoop(true);
+    pPolar->setAnalysisMethod(xfl::VLM2); // fast; the viscous loop (virtual twist) runs in the T6 loop
+
+    PlaneTask task;
+    task.setKeepOpps(true);
+    task.setObjects(pPlane, pPolar);
+    task.setCtrlOppList({0.0});
+    task.run();
+    while(!task.m_QueueVPW.empty()) task.m_QueueVPW.pop();
+
+    PlaneOpp const *pPOpp = nullptr;
+    for(int i=0; i<Objects3d::nPOpps(); i++)
+        if(pPolar->hasPOpp(Objects3d::POppAt(i))) pPOpp = Objects3d::POppAt(i);
+    QVERIFY(pPOpp!=nullptr);
+
+    int iElev = -1;
+    for(int iw=0; iw<pPlane->nWings(); iw++) if(pPlane->wingAt(iw)->isElevator()) iElev = iw;
+    QVERIFY(iElev>0);
+    WingXfl *pElev = pPlane->wing(iElev);
+    SpanDistribs const &sdE = pPOpp->WOpp(iElev).m_SpanDistrib;
+    SpanDistribs const &sdW = pPOpp->WOpp(0).m_SpanDistrib;
+
+    // the test has power only if the virtual twist differs between the wing and the elevator
+    double maxDiff = 0.0;
+    for(int m=0; m<sdE.nStations() && m<sdW.nStations(); m++) maxDiff = std::max(maxDiff, std::abs(sdE.m_VTwist.at(m)-sdW.m_VTwist.at(m)));
+    QVERIFY2(maxDiff>0.05, qPrintable(QString("virtual twist of wing and elevator identical (max diff %1 deg)").arg(maxDiff)));
+
+    double maxRel = 0.0;
+    for(int m=0; m<sdE.nStations(); m++)
+    {
+        Foil *pFoil0(nullptr), *pFoil1(nullptr);
+        double tau = 0.0;
+        pElev->getFoils(&pFoil0, &pFoil1, sdE.m_StripPos.at(m), tau);
+        double const aoa_deg = sdE.m_Alpha_0.at(m) + (sdE.m_Cl.at(m)/2.0/PI)*180.0/PI - sdE.m_VTwist.at(m);
+        bool bOutRe(false), bOutCl(false);
+        double const cd = Objects2d::getPlrPointFromAlpha(Polar::CD, pFoil0, pFoil1, sdE.m_Re.at(m), aoa_deg, tau, bOutRe, bOutCl);
+        maxRel = std::max(maxRel, std::abs(sdE.m_PCd.at(m)-cd)/cd);
+    }
+    QVERIFY2(maxRel<1.e-2, qPrintable(QString("elevator strip Cd differs from the own-twist lookup by %1 (relative)").arg(maxRel)));
+    globals::deleteObjects();
 }
 
 

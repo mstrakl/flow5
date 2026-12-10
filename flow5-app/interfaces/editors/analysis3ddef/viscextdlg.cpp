@@ -194,7 +194,7 @@ void ViscExtDlg::setupLayout()
         }
 
         // item 8
-        QGroupBox *pPropBox = new QGroupBox(tr("Propeller slipstream"));
+        QGroupBox *pPropBox = new QGroupBox(tr("Propeller slipstream (experimental, not validated: qualitative trends only)"));
         {
             QVBoxLayout *pLayout = new QVBoxLayout;
             m_pchProp = new QCheckBox(tr("Add the slipstream of the propellers to the onset flow (actuator disks)"));
