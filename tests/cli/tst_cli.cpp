@@ -1383,6 +1383,22 @@ void TestCli::runPolarExtAndStripCsv()
     r = runCli(base + QStringList{"--ext", "diag=1,lesp_crit=0.3", "--strip-csv", strips, "--force"});
     QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
     QVERIFY2(r.json["ext"].toString().contains("diag=1") && r.json["ext"].toString().contains("lesp_crit=0.3"), qPrintable(r.json["ext"].toString()));
+
+    // info: the saved polar reports its extension options, a polar without them has no "ext" keys
+    r = runCli({"info", out});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject polExt, polPlain;
+    for(QJsonValue const &v : r.json["plane_polars"].toArray())
+    {
+        if(v.toObject()["name"].toString()=="T1 polar")  polExt = v.toObject();
+        if(v.toObject()["name"].toString()=="LLT polar") polPlain = v.toObject();
+    }
+    QVERIFY2(polExt["ext"].toString().contains("diag=1") && polExt["ext"].toString().contains("lesp_crit=0.3"), qPrintable(polExt["ext"].toString()));
+    QCOMPARE(polExt["ext_propellers"].toInt(-1), 0);
+    QCOMPARE(polExt["ext_elastic_wings"].toInt(-1), 0);
+    QVERIFY(!polPlain.isEmpty());
+    QVERIFY(!polPlain.contains("ext") && !polPlain.contains("ext_propellers") && !polPlain.contains("ext_elastic_wings"));
+
     r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "2", "--save", path("ext2.fl5"), "--strip-csv", strips});
     QCOMPARE(r.code, cli::EXIT_FAILED);
     QVERIFY(r.json["error"].toString().contains("--force"));

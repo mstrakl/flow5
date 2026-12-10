@@ -44,7 +44,7 @@ namespace
         static QList<CommandInfo> const list =
         {
             {"info",      "info <project.fl5>",
-             "foils, foil polars, planes (wings, fuses, mass, CoG) and plane polars of a project"},
+             "foils, foil polars, planes (wings, fuses, mass, CoG) and plane polars of a project; polars with viscous extension options add ext, ext_propellers, ext_elastic_wings"},
             {"plane get", "plane get <project.fl5> <plane name> -o <file.xml> [--force]",
              "write an xfl plane to a plane XML file (SI units, foils referenced by name)"},
             {"plane put", "plane put <project.fl5> <file.xml> --save <out.fl5> [--replace] [--force]",

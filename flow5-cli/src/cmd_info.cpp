@@ -144,6 +144,14 @@ namespace
         o["name"] = QString::fromStdString(pPolar->name());
         o["type"] = cli::polarTypeName(pPolar->type());
         o["operating_points"] = nOpps;
+
+        // viscous extension options: only when they differ from the defaults, so plain polars keep their output
+        if(pPolar->viscExt() != ViscExtOptions())
+        {
+            o["ext"] = QString::fromStdString(pPolar->viscExt().toString());
+            o["ext_propellers"] = int(pPolar->viscExt().m_Props.size());
+            o["ext_elastic_wings"] = int(pPolar->viscExt().m_Elastic.m_Wings.size());
+        }
         return o;
     }
 }
