@@ -366,6 +366,7 @@ class TestCli : public QObject
         void polarXmlKeepsEveryDigit_data();
         void polarXmlKeepsEveryDigit();
         void polarGetPutRoundTripT1T7();
+        void polarGetPutKeepsViscousExtensions();
         void polarGetPutKeepsEveryDigitThroughTheProject();
         void polarGetWritesXmlAndRefuses();
         void polarPutRefusals();
@@ -776,6 +777,63 @@ void TestCli::polarGetPutRoundTripT1T7()
         QVERIFY(!fileBytes(first).isEmpty());
         QVERIFY2(fileBytes(first)==fileBytes(second), qPrintable(polarName+": the XML changed through put"));
     }
+}
+
+
+void TestCli::polarGetPutKeepsViscousExtensions()
+{
+    // the viscous extension options stored with a polar travel through polar get / put; an XML without them clears them
+    QString in = path("empty.fl5");
+    saveEmptyPolarsProject(in);
+    QString props = path("ext_props.json");
+    {
+        QFile f(props);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"propellers": [{"name": "nose", "hub_m": [-0.15, 0, 0], "axis": [-1, 0, 0], "diameter_m": 0.3, "thrust_N": 4, "torque_Nm": 0.1}]})");
+    }
+    auto polarInfo = [&](QString const &project) -> QJsonObject
+    {
+        CliRun ri = runCli({"info", project});
+        for(QJsonValue const &v : ri.json["plane_polars"].toArray())
+            if(v.toObject()["name"].toString()=="T1 polar") return v.toObject();
+        return QJsonObject();
+    };
+
+    QString saved = path("ext_saved.fl5");
+    CliRun r = runCli({"run-polar", in, "--plane", "Test plane", "--polar", "T1 polar", "--values", "4",
+                       "--ext", "diag=1,lesp_crit=0.3", "--props", props, "--save", saved});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject src = polarInfo(saved);
+    QString const extSrc = src["ext"].toString();
+    QVERIFY2(extSrc.contains("diag=1") && extSrc.contains("lesp_crit=0.3"), qPrintable(extSrc));
+    QCOMPARE(src["ext_propellers"].toInt(-1), 1);
+
+    // get: the XML carries the element
+    QString xmlExt = path("ext_polar.xml");
+    r = runCli({"polar", "get", saved, "--plane", "Test plane", "--polar", "T1 polar", "-o", xmlExt});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(QString::fromUtf8(fileBytes(xmlExt)).contains("Viscous_Extensions"));
+
+    // put into a project whose polar has no options: same ext string and propeller count afterwards
+    QVERIFY(!polarInfo(in).contains("ext"));
+    QString out = path("ext_put.fl5");
+    r = runCli({"polar", "put", in, xmlExt, "--save", out, "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject dst = polarInfo(out);
+    QCOMPARE(dst["ext"].toString(), extSrc);
+    QCOMPARE(dst["ext_propellers"].toInt(-1), 1);
+
+    // an XML without the element: put over the polar that has options gives a polar without "ext" keys
+    QString xmlPlain = path("plain_polar.xml");
+    r = runCli({"polar", "get", in, "--plane", "Test plane", "--polar", "T1 polar", "-o", xmlPlain});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QVERIFY(!QString::fromUtf8(fileBytes(xmlPlain)).contains("Viscous_Extensions"));
+    QString out2 = path("plain_put.fl5");
+    r = runCli({"polar", "put", saved, xmlPlain, "--save", out2, "--replace"});
+    QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));
+    QJsonObject plain = polarInfo(out2);
+    QVERIFY(!plain.isEmpty());
+    QVERIFY(!plain.contains("ext") && !plain.contains("ext_propellers"));
 }
 
 
