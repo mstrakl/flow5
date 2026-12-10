@@ -1003,7 +1003,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         p["cdi_note"] = "with the slipstream, CDi is the Trefftz plane drag of the wake in the free stream plus the near-field "
                         "Kutta-Joukowski force of the slipstream velocities (swirl recovery thrust); it is not a valid induced drag "
                         "for performance, and CD inherits it. The split is in the log";
-        p["model"] = "actuator disk, momentum theory, uniform loading, slipstream tube with free-vortex swirl; see meta/doc/viscous_extensions.md section 8";
+        p["model"] = "actuator disk, momentum theory, uniform loading, slipstream tube with free-vortex swirl with a Lamb-Oseen core; see meta/doc/viscous_extensions.md section 8";
         r.json["propellers"] = p;
     }
     if(viscExt.m_bAeroelastic) r.json["elastic_file"] = QString::fromStdString(viscExt.m_Elastic.m_FilePath);

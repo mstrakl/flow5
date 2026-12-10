@@ -590,8 +590,12 @@ the free stream at alpha = beta = 0 is +x):
    - axial velocity, uniform over the section: u(s) = a V (1 + s/sqrt(s^2 + R^2)); u(-inf) = 0, u(0) = aV, u(+inf) = 2aV;
    - tube radius from mass conservation: R_s(s)^2 (V + u(s)) = R^2 V (1 + a);
    - radial velocity from continuity with a uniform u: v_r = -(r/2) du/ds = -(r/2) a V R^2/(s^2 + R^2)^(3/2) (contraction);
-   - swirl behind the disk (s > 0): free vortex r v_theta = K, constant along the streamlines (angular momentum conserved),
-     K from the angular momentum flux through the annulus: Q = rho V(1+a) K pi (R^2 - R_h^2) (McCormick 1995 sec. 6.3);
+   - swirl behind the disk (s > 0): free vortex (McCormick 1995 sec. 6.3) with a Lamb-Oseen type core so that v_theta stays
+     bounded near the axis: r v_theta = K (1 - exp(-r_d^2/r_c^2)), constant along the streamlines (angular momentum conserved),
+     r_d = r R/R_s the streamline's radius at the disk, core radius r_c = max(R_h, 0.25 R) (`SWIRL_CORE_FRACTION`, ASSUMPTION:
+     real propellers carry little torque inboard of about 0.2-0.3 R; not fitted). K from the angular momentum flux through the
+     annulus R_h..R: Q = rho V(1+a) 2 pi K [ (R^2 - R_h^2)/2 + r_c^2/2 (exp(-R^2/r_c^2) - exp(-R_h^2/r_c^2)) ]; a lib test
+     integrates rho (V+u) v_theta r 2 pi r dr over the tube numerically at three stations and finds Q.
      sense: the air turns with the propeller, v_theta along rotation (axis x e_r). No swirl inside the contracted hub radius.
    - total pressure jump behind the disk: dH = T/A.
    - **outside the tube nothing** (tube model: the axial velocity jumps at the tube boundary, which is the vortex sheet of the
@@ -647,7 +651,7 @@ stream Kutta-Joukowski in `WingXfl::panel4ComputeInviscidForces`, not coupled ye
 | No induced velocity outside the tube; step at the tube edge | trailing vortices at the tube edges are sharper than real; the wing just outside the tube sees no upwash/downwash from the disk |
 | Straight tube along the thrust axis, not deflected by the wing nor by the angle of attack (the axis does not follow the flow) | at high alpha the slipstream position on the wing; for low-wing/high-wing aircraft the part of the wing immersed |
 | Infinite slipstream height (no finite-slipstream correction of J064764) | over-predicts the lift increase for slipstreams small compared with the chord (low aspect ratio of the immersed part) |
-| Swirl: free vortex from the torque, full value just behind the disk, down to the contracted hub radius | v_theta = K/r is large near the axis (Evis demo: v_theta/V_local about 1.2 at r = 0.02 m): the swirl terms in CDi, Cm and the root strip loads are over-predicted. Real propellers carry little torque near the hub; a bounded swirl (core or radial load from BEM) is the fix, not implemented |
+| Swirl: free vortex with a Lamb-Oseen core of radius max(R_h, 0.25 R), full value just behind the disk | the radial distribution of the swirl (a BEM radial load is the proper input); before the core (free vortex down to the hub) the Evis demo had v_theta/V_local about 1.2 at r = 0.02 m and over-predicted the swirl terms in CDi, Cm and the root strip loads |
 | Total pressure jump dH = T/A (swirl energy not included) | Cp level on thick panels inside the tube (no net force on closed bodies) |
 | Linear superposition of several propellers, no mutual interaction | closely spaced propellers |
 | The wing does not act back on the propeller (no upwash at the disk, no change of T or Q) | propeller in strong upwash ahead of the wing |
@@ -679,6 +683,8 @@ rotation +1, T = 8 N, Q = 0.4 N.m. Scripts and results: `results/overnight/item8
 | 4 | 11.83 / 10.00 | 0.816 / 1.141 | 0.0587 / 0.0375 | -0.017 / 0.538 | -0.035 |
 | 8 | 10.05 / 8.24 | 1.130 / 1.684 | 0.0978 / 0.0865 | -0.073 / 0.825 | -0.047 |
 
+This table was computed before the swirl core was added (free vortex down to the hub); the "with the core" rows of the
+diagnosis below give the current values (CL changes by < 0.003, Cm and CDi more).
 Thrust and torque are not included (`prop_forces=0`). The slipstream raises V/V_inf to 1.49-1.73 over |y| < 0.11 m of the
 wing (a = 0.29 at alpha 0, 0.62 at alpha 8, the T2 speed falling with the higher CL). The swirl adds lift on one side and
 removes it on the other, giving a rolling moment.
@@ -690,13 +696,16 @@ and log; scripts `run_diag2.sh`, `decomp.py`):
 |---|---|---|---|---|---|---|---|---|
 | 0 | T = 0 | 0.0177 | 0.0177 | 0 | 0.044 | -0.129 | 0.173 | -0.084 |
 | 0 | Q0 | 0.0263 | 0.0267 | -0.0004 | 0.170 | -0.176 | 0.345 | -0.173 |
-| 0 | on | -0.0024 | 0.0626 | -0.0650 | 0.318 | -0.213 | 0.530 | -0.172 |
+| 0 | on, free vortex (before the core) | -0.0024 | 0.0626 | -0.0650 | 0.318 | -0.213 | 0.530 | -0.172 |
+| 0 | on, with the core | 0.0014 | 0.0551 | -0.0537 | 0.234 | -0.186 | 0.418 | -0.172 |
 | 4 | T = 0 | 0.0408 | 0.0408 | 0 | -0.017 | -0.141 | 0.124 | -0.060 |
 | 4 | Q0 | 0.0733 | 0.0607 | 0.0126 | 0.177 | -0.219 | 0.396 | -0.201 |
-| 4 | on | 0.0026 | 0.1494 | -0.1468 | 0.538 | -0.319 | 0.857 | -0.198 |
+| 4 | on, free vortex (before the core) | 0.0026 | 0.1494 | -0.1468 | 0.538 | -0.319 | 0.857 | -0.198 |
+| 4 | on, with the core | 0.0106 | 0.1325 | -0.1219 | 0.343 | -0.247 | 0.590 | -0.198 |
 | 8 | T = 0 | 0.0750 | 0.0750 | 0 | -0.073 | -0.151 | 0.077 | -0.035 |
 | 8 | Q0 | 0.1582 | 0.1087 | 0.0494 | 0.177 | -0.260 | 0.437 | -0.223 |
-| 8 | on | 0.0334 | 0.2667 | -0.2333 | 0.825 | -0.440 | 1.266 | -0.215 |
+| 8 | on, free vortex (before the core) | 0.0334 | 0.2667 | -0.2333 | 0.825 | -0.440 | 1.266 | -0.215 |
+| 8 | on, with the core | 0.0461 | 0.2386 | -0.1925 | 0.488 | -0.313 | 0.802 | -0.216 |
 
 - CDi: without swirl CDi rises with the slipstream, as expected (at alpha > 0 the KJ term is positive: the jet is along the
   body x axis, so the lift of the immersed strips is tilted back by alpha). The negative CDi comes from the swirl's KJ term
@@ -714,6 +723,8 @@ and log; scripts `run_diag2.sh`, `decomp.py`):
   from the panel pressures on a V-tail whose root sits in the swirl core (v_theta about 1.2 V_local at r = 0.02 m). Not
   understood, probably an artefact of the 1/r core in the panel pressures (Cp from the local onset field, while CL comes from
   the strip Kutta-Joukowski forces); treat Cm with swirl as **not reliable**, especially with a tail on or near the axis.
+  With the swirl core the swirl part of Cm falls to +0.06 to +0.31 (about 40 % of before) and CDi stays positive, but the
+  elevator couple (Cmi up, CL unchanged) remains: it is not only the 1/r singularity. Open.
 At alpha 4 and 8 the slipstream raises the local Cl above the foil polar range (clamped, reported as warnings).
 
 ## 9 Body BL

@@ -2555,18 +2555,44 @@ void TestFlow5Lib::propSlipstreamField()
     QCOMPARE(up.m_dH, 0.0);
     QVERIFY(dn.m_dH>0.0);
 
-    // swirl r v_theta = K behind the disk, in the sense of the rotation: right-handed about -x turns +z into +y
+    // swirl behind the disk, in the sense of the rotation: right-handed about -x turns +z into +y;
+    // just behind the disk r v_theta = K (1 - exp(-r^2/rc^2)), core radius rc = max(hub radius, 0.25 R)
+    double const R = prop.m_Diameter_m/2.0, Rh = prop.m_HubDiameter_m/2.0;
+    QVERIFY(std::abs(disk.m_RCore - std::max(Rh, 0.25*R))<1.e-15);
     double const r = 0.1;
-    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(0.5, 0.0, r));
-    QVERIFY(std::abs(fp.m_V.y*r - disk.m_K)<1.e-9);
+    fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(1.e-9, 0.0, r));
+    QVERIFY(std::abs(fp.m_V.y*r - disk.m_K*(1.0-std::exp(-r*r/(disk.m_RCore*disk.m_RCore))))<1.e-6*disk.m_K);
     QVERIFY(fp.m_V.y>0.0);
+    // bounded near the axis: the largest swirl speed is below K/rc (Lamb-Oseen peak 0.638 K/rc)
+    double vMax = 0.0;
+    for(int i=1; i<=200; i++)
+    {
+        double const ri = Rh + (R-Rh)*double(i)/200.0;
+        vMax = std::max(vMax, propslip::inducedFlow(disk, prop.m_Hub + Vector3d(1.e-9, 0.0, ri)).m_V.y);
+    }
+    QVERIFY(vMax < disk.m_K/disk.m_RCore);
+
+    // the angular momentum flux equals the torque at any station behind the disk:
+    // integral over the tube of rho (V + u) v_theta r 2 pi r dr = Q, midpoint rule
+    for(double s : {1.e-6, 0.3, 50.0})
+    {
+        constexpr int NSTEPS = 20000;
+        double const Rs = propslip::tubeRadius(disk.m_a, disk.m_Vax, R, s);
+        double const r0 = Rh*Rs/R;
+        double flux = 0.0;
+        for(int i=0; i<NSTEPS; i++)
+        {
+            double const ri = r0 + (Rs-r0)*(double(i)+0.5)/double(NSTEPS);
+            propslip::FieldPoint const p = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(s, 0.0, ri));
+            flux += rho*(V + p.m_V.x)*p.m_V.y*ri*2.0*PI*ri*(Rs-r0)/double(NSTEPS);
+        }
+        QVERIFY2(std::abs(flux-0.4)<1.e-4, qPrintable(QString("angular momentum flux %1 N.m at s = %2 m, torque 0.4 N.m").arg(flux).arg(s)));
+    }
+
     prop.m_Rotation = -1;
     QVERIFY(propslip::makeDiskState(prop, Vector3d(V, 0.0, 0.0), rho, disk, err));
     fp = propslip::inducedFlow(disk, prop.m_Hub + Vector3d(0.5, 0.0, r));
     QVERIFY(fp.m_V.y<0.0);
-    // the angular momentum flux equals the torque: rho V(1+a) K pi (R^2 - Rh^2) = Q
-    double const R = prop.m_Diameter_m/2.0, Rh = prop.m_HubDiameter_m/2.0;
-    QVERIFY(std::abs(rho*V*(1.0+disk.m_a)*disk.m_K*PI*(R*R-Rh*Rh) - 0.4)<1.e-12);
 
     // refusals: no forward flow (static thrust or wrong axis)
     QVERIFY(!propslip::makeDiskState(prop, Vector3d(0.0, 0.0, 0.0), rho, disk, err));

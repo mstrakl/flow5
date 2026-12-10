@@ -1289,6 +1289,11 @@ void TestCli::runPolarProps()
     QString good = path("props.json");
     writeText(good, R"({"propellers": [{"name": "nose", "hub_m": [-0.15, 0, 0], "axis": [-1, 0, 0], "diameter_m": 0.3, "hub_diameter_m": 0.03,
                          "rotation": 1, "thrust_N": 4, "torque_Nm": 0.1}]})");
+    // the decambering does not include the slipstream: refused
+    r = runCli(base + QStringList{"--props", good, "--ext", "decamber=1"});
+    QCOMPARE(r.code, cli::EXIT_USAGE);
+    QVERIFY2(r.json["error"].toString().contains("decamber=1 cannot be combined with --props"), qPrintable(r.json["error"].toString()));
+    QVERIFY(!QFileInfo::exists(out));
     QString strips = path("prop_strips.csv");
     r = runCli(base + QStringList{"--props", good, "--strip-csv", strips});
     QVERIFY2(r.json["ok"].toBool(), qPrintable(r.err));

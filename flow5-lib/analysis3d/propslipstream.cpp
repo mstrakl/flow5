@@ -25,6 +25,7 @@
  *****************************************************************************/
 
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -42,6 +43,19 @@ namespace
     constexpr double MIN_AXIS_NORM = 1.e-6;
 
     constexpr double SECONDS_PER_MINUTE = 60.0;
+
+    /** Swirl core radius as a fraction of the tip radius; the core radius is the larger of this and the hub radius.
+     *  ASSUMPTION: real propellers carry little torque inboard of about 0.2-0.3 R (root cut-out, low dynamic pressure);
+     *  with a pure free vortex r v_theta = K the swirl would grow as 1/r down to the hub. 0.25 is a round value inside
+     *  that range, not fitted to data. */
+    constexpr double SWIRL_CORE_FRACTION = 0.25;
+
+    /** the integral of r (1 - exp(-r^2/rc^2)) dr from r0 to r1, m^2 */
+    double coreWeightedArea(double r0, double r1, double rc)
+    {
+        double const rc2 = rc*rc;
+        return 0.5*(r1*r1 - r0*r0) + 0.5*rc2*(std::exp(-r1*r1/rc2) - std::exp(-r0*r0/rc2));
+    }
 
     bool sameVector(Vector3d const &a, Vector3d const &b)
     {
@@ -173,10 +187,13 @@ bool propslip::makeDiskState(PropDef const &prop, Vector3d const &VInf, double r
         return false;
     }
 
-    // angular momentum flux through the annulus between the hub and the tip, with r v_theta = K constant (free vortex swirl):
-    // Q = integral rho V(1+a) 2 pi r dr r v_theta = rho V (1+a) K pi (R^2 - Rh^2)   (McCormick 1995, sec. 6.3, constant circulation)
-    double const annulus = PI*(state.m_R*state.m_R - state.m_RHub*state.m_RHub);
-    state.m_K  = state.m_Q / (rho*state.m_Vax*(1.0+state.m_a)*annulus);
+    // swirl: free vortex (McCormick 1995, sec. 6.3, constant circulation) with a Lamb-Oseen type core, so that v_theta
+    // stays bounded near the axis: r v_theta = K (1 - exp(-r^2/rc^2)) at the disk, conserved along the streamlines.
+    // K from the angular momentum flux through the annulus between the hub and the tip:
+    // Q = integral rho V(1+a) 2 pi r dr r v_theta = rho V (1+a) 2 pi K integral r (1 - exp(-r^2/rc^2)) dr
+    state.m_RCore = std::max(state.m_RHub, SWIRL_CORE_FRACTION*state.m_R);
+    double const weighted = coreWeightedArea(state.m_RHub, state.m_R, state.m_RCore);
+    state.m_K  = state.m_Q / (rho*state.m_Vax*(1.0+state.m_a)*2.0*PI*weighted);
     state.m_dH = state.m_T / area;
     return true;
 }
@@ -222,13 +239,15 @@ propslip::FieldPoint propslip::inducedFlow(DiskState const &disk, Vector3d const
         // behind the disk: total pressure jump and swirl
         fp.m_dH = disk.m_dH;
 
-        // r v_theta is conserved along a streamline; the hub's streamline contracts like the tube (radius ratio Rs/R)
+        // r v_theta is conserved along a streamline; the streamlines contract like the tube (radius ratio Rs/R)
         double const rHubLocal = disk.m_RHub*Rs/disk.m_R;
         if(r>rHubLocal && r>0.0)
         {
             Vector3d const er = radial/r;
             Vector3d const etheta = disk.m_Axis * er;    // right-handed about the thrust axis
-            fp.m_V += etheta * (double(disk.m_Rotation)*disk.m_K/r);
+            double const rDisk = r*disk.m_R/Rs;          // m, radius of this streamline at the disk
+            double const core = disk.m_RCore>0.0 ? 1.0-std::exp(-rDisk*rDisk/(disk.m_RCore*disk.m_RCore)) : 1.0;
+            fp.m_V += etheta * (double(disk.m_Rotation)*disk.m_K*core/r);
         }
     }
     return fp;

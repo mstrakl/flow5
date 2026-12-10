@@ -95,7 +95,8 @@ namespace propslip
         double m_T = 0.0;          /**< thrust, N */
         double m_Q = 0.0;          /**< shaft torque, N.m */
         double m_a = 0.0;          /**< axial induction factor at the disk: V_disk = Vax (1+a) */
-        double m_K = 0.0;          /**< swirl constant r v_theta, m2/s */
+        double m_K = 0.0;          /**< swirl constant: r v_theta = K (1 - exp(-r^2/rc^2)) at the disk, m2/s */
+        double m_RCore = 0.0;      /**< swirl core radius rc at the disk, m */
         double m_dH = 0.0;         /**< total pressure jump through the disk T/A, Pa */
     };
 
