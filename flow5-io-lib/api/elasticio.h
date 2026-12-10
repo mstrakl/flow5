@@ -62,4 +62,11 @@ namespace io
 
     /** Same as readElasticModel, from the JSON text; sourceName is used in the messages */
     FL5IOLIB_EXPORT bool parseElasticModel(QByteArray const &json, QString const &sourceName, ElasticModel &model, QString &error);
+
+    /**
+     * Writes the model as the JSON text that parseElasticModel accepts (indented, one table array per key, doubles at
+     * full precision: the round trip is exact). ElasticModel::m_FilePath is not part of the JSON: the reader sets it from
+     * the file or sourceName. An empty model gives {"wings": []}, which the reader refuses (no wing).
+     */
+    FL5IOLIB_EXPORT QByteArray elasticModelToJson(ElasticModel const &model);
 }

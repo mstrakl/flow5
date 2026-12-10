@@ -175,3 +175,29 @@ bool io::parseElasticModel(QByteArray const &json, QString const &sourceName, El
     model = m;
     return true;
 }
+
+
+QByteArray io::elasticModelToJson(ElasticModel const &model)
+{
+    auto toArray = [](std::vector<double> const &values)
+    {
+        QJsonArray a;
+        for(double v : values) a.append(v);
+        return a;
+    };
+
+    QJsonArray wings;
+    for(WingStiffness const &w : model.m_Wings)
+    {
+        QJsonObject o;
+        o["name"]        = QString::fromStdString(w.m_WingName);
+        o["x_ea_over_c"] = w.m_xEA_c;
+        o["y_m"]         = toArray(w.m_y_m);
+        o["GJ_Nm2"]      = toArray(w.m_GJ_Nm2);
+        o["EI_Nm2"]      = toArray(w.m_EI_Nm2);
+        wings.append(o);
+    }
+    QJsonObject root;
+    root["wings"] = wings;
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}

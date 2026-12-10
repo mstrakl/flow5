@@ -572,6 +572,7 @@ class TestFlow5Lib : public QObject
         void decamberPostStallLowersTheLift();
         void elasticBeamAnalytic();
         void elasticJsonReader();
+        void elasticJsonWriter();
         void elasticCoupledWing();
         void forkBlockRoundTrip();
         void forkBlockAbsentWithoutExtensionData();
@@ -2367,6 +2368,41 @@ void TestFlow5Lib::elasticJsonReader()
         QVERIFY(model==before);
     }
     QVERIFY(!io::readElasticModel("/nonexistent/structure.json", model, err));
+}
+
+
+void TestFlow5Lib::elasticJsonWriter()
+{
+    ElasticModel model;
+    WingStiffness w0;
+    w0.m_WingName = "Main Wing";
+    w0.m_xEA_c = 0.1;
+    w0.m_y_m    = {0.0, 1.0/3.0, 1.2345678901234567};
+    w0.m_GJ_Nm2 = {20.0, 1.0e-7, 3.0e5/7.0};
+    w0.m_EI_Nm2 = {50.0, 49.999999999999993, 1.0e-7};
+    WingStiffness w1;
+    w1.m_WingName = "Elevator \"H\"";
+    w1.m_xEA_c = 1.0/3.0;
+    w1.m_y_m    = {0.0};
+    w1.m_GJ_Nm2 = {0.1};
+    w1.m_EI_Nm2 = {1.0e-7};
+    model.m_Wings = {w0, w1};
+    model.m_FilePath = "not/in/the/json.json";
+
+    QByteArray const json = io::elasticModelToJson(model);
+    QVERIFY(!json.contains("not/in/the"));
+    ElasticModel back;
+    QString err;
+    QVERIFY2(io::parseElasticModel(json, "test", back, err), qPrintable(err));
+    QVERIFY(back.m_FilePath.empty());
+    model.m_FilePath.clear();
+    QVERIFY(back==model);   // exact doubles
+    QCOMPARE(io::elasticModelToJson(back), json);
+
+    // an empty model writes no wing, which the reader refuses
+    QByteArray const empty = io::elasticModelToJson(ElasticModel());
+    QVERIFY(empty.contains("\"wings\": ["));
+    QVERIFY(!io::parseElasticModel(empty, "test", back, err));
 }
 
 
