@@ -226,7 +226,7 @@ void ViscExtDlg::setupLayout()
                                       "(-1, 0, 0) for a tractor. Rotation: +1 right-handed about the thrust axis, -1 left-handed.</p>"
                                       "<p>Give either T and Q, or CT, CP and rpm (T = CT rho n^2 D^4, P = CP rho n^3 D^5, n = rpm/60); "
                                       "the columns of the other mode stay empty.</p>"
-                                      "<p>The propellers are application settings; they are not stored in the project.</p>"));
+                                      "<p>The propellers belong to the selected plane polar and are saved with the project.</p>"));
             QHBoxLayout *pButtonLayout = new QHBoxLayout;
             {
                 QPushButton *ppbAdd = new QPushButton(tr("Add propeller"));
