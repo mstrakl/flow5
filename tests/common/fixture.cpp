@@ -127,10 +127,11 @@ PlanePolar *fixture::makePolar(PlaneXfl *pPlane, xfl::enumPolarType type, std::s
 }
 
 
-PlanePolar *fixture::runT1Polar(PlaneXfl *pPlane, std::vector<double> const &alphas_deg)
+PlanePolar *fixture::runT1Polar(PlaneXfl *pPlane, std::vector<double> const &alphas_deg, ViscExtOptions const &viscExt)
 {
     PlanePolar *pPolar = makePolar(pPlane, xfl::T1POLAR, "T1 polar");
     pPolar->setVelocity(10.0); // m/s
+    pPolar->setViscExt(viscExt);
     runTask(pPlane, pPolar, alphas_deg);
     return pPolar;
 }

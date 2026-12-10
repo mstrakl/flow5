@@ -78,12 +78,9 @@ bool PlaneTask::s_bViscInitTwist = false;
 double PlaneTask::s_ViscRelax = 0.5;
 double PlaneTask::s_ViscAlphaPrecision = 0.01;
 int PlaneTask::s_ViscMaxIter = 35;
-ViscExtOptions PlaneTask::s_ViscExt;
 
 PlaneTask::PlaneTask() : Task3d()
 {
-    m_ViscExt = s_ViscExt;
-
     m_pPlane  = nullptr;
     m_pPlPolar = nullptr;
 
@@ -520,6 +517,7 @@ void PlaneTask::allocatePlaneResultArrays()
     m_pPlane = pPlane;
     m_pPlPolar = pPlPolar;
     m_pPolar3d = m_pPlPolar;
+    m_ViscExt = pPlPolar->viscExt();
 
     m_AF.resetAll();
     m_AF.setReferenceDims(pPlPolar->referenceArea(), pPlPolar->referenceChordLength(), pPlPolar->referenceSpanLength());

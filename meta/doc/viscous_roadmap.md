@@ -5,7 +5,7 @@ Status: plan only, nothing implemented or verified. Source: `ideas_for_the_futur
 Common rules for every item:
 - Opt-in only. Each item adds one field to `ViscExtOptions` (`flow5-lib/api/viscext.h`, struct being created in parallel). With the field off, results are bit-identical to upstream.
 - CLI: `flow5-cli run-polar --ext key=value` (parsed in `flow5-cli/src/cmd_run.cpp`, `parseArgs` near :383).
-- Per-strip results are runtime-only (decision in codemap section 3): new arrays go into `SpanDistribs` (`api/spandistribs.h`, `resizeResults`) and are not serialized; `.fl5` and polar XML unchanged.
+- Per-strip results are runtime-only (decision in codemap section 3): new arrays go into `SpanDistribs` (`api/spandistribs.h`, `resizeResults`) and were first run-time only; since the .fl5 fork block (`flow5-io-lib/api/fl5forkblock.h`) they are saved with the operating points, and the options with the plane polar. Polar XML unchanged.
 - Computation in `flow5-lib` (no Qt); plots and checkboxes in `flow5-app`. Keep CRLF in `planetask.cpp`, `xplane.cpp`, `planeopp.cpp`, `mainframe.cpp`; LF in `llttask.cpp`, `planetask.h`, `spandistribs.h`.
 - Every fallback or clamp is logged and flagged on the strip (`m_bConverged`, `m_bViscClamped`), never silent.
 - Scope: planes only.

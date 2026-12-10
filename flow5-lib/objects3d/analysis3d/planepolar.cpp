@@ -501,6 +501,8 @@ void PlanePolar::duplicateSpec(Polar3d const *pPolar3d)
     m_ExtraDrag = pPlPolar->m_ExtraDrag;
     m_bAVLDrag  = pPlPolar->m_bAVLDrag;
     m_AVLSpline.duplicate(pPlPolar->m_AVLSpline);
+
+    m_ViscExt = pPlPolar->m_ViscExt;
 }
 
 
@@ -1445,6 +1447,14 @@ void PlanePolar::getProperties(std::string &props, Plane const *pPlane) const
 
     strong = std::format("Nbr. of data points = {:d}",dataSize()) + EOLstr;
     PolarProps += strong;
+
+    if(m_ViscExt.anyActive())
+    {
+        PolarProps += "Viscous extensions: " + m_ViscExt.toString();
+        if(m_ViscExt.m_Props.size())   PolarProps += std::format(", {:d} propeller(s)", int(m_ViscExt.m_Props.size()));
+        if(!m_ViscExt.m_Elastic.isEmpty()) PolarProps += std::format(", {:d} elastic wing(s)", int(m_ViscExt.m_Elastic.m_Wings.size()));
+        PolarProps += EOLstr;
+    }
 
     props = PolarProps;
 }

@@ -44,7 +44,7 @@
 #include <vector3d.h>
 
 
-/** The definition of one propeller; not stored in the .fl5 project (owner decision) */
+/** The definition of one propeller; stored with the plane polar's viscous extension options in the .fl5 fork block */
 struct FL5LIB_EXPORT PropDef
 {
     public:

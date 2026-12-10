@@ -37,12 +37,16 @@
 #include <map>
 #include <memory>
 
+#include <QBuffer>
+#include <QFile>
 #include <QTest>
 #include <QTemporaryDir>
 
 #include <api/api.h>
 #include <api/bodybl.h>
 #include <api/elasticio.h>
+#include <api/fileio.h>
+#include <api/fl5forkblock.h>
 #include <api/wingbeam.h>
 #include <api/constants.h>
 #include <api/flow5-io.h>
@@ -528,7 +532,7 @@ class TestFlow5Lib : public QObject
         void viscExtParsesEachKey();
         void viscExtRefusals_data();
         void viscExtRefusals();
-        void viscExtTaskCopiesTheDefaultAtConstruction();
+        void viscExtTaskCopiesThePolarOptions();
         void viscExtOffLeavesStripResultsEmpty();
         void ncritBandCorrelations();
         void ncritBandPresetsAndParsing();
@@ -569,6 +573,11 @@ class TestFlow5Lib : public QObject
         void elasticBeamAnalytic();
         void elasticJsonReader();
         void elasticCoupledWing();
+        void forkBlockRoundTrip();
+        void forkBlockAbsentWithoutExtensionData();
+        void forkBlockOldFileLoadsWithDefaults();
+        void forkBlockTrailingJunkAndTruncation();
+        void forkBlockOppMismatchIsSkipped();
 };
 
 
@@ -1073,8 +1082,8 @@ void TestFlow5Lib::viscExtDefaultsAreOff()
     QVERIFY(!opts.anyActive());
     QCOMPARE(opts.m_LESPCrit, 0.2);
     QCOMPARE(opts.m_DecamberMode, 0);
-    QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());      // library default: upstream behaviour
-    QVERIFY(LLTTask::defaultViscExt()==ViscExtOptions());
+    PlanePolar polar;
+    QVERIFY(polar.viscExt()==ViscExtOptions());           // library default: upstream behaviour
     PlaneTask task;
     QVERIFY(!task.viscExt().anyActive());
     LLTTask llt;
@@ -1129,8 +1138,8 @@ namespace
         opts.m_bStallDiagnostics = bDiag;
         PlaneTask task;
         task.setKeepOpps(true);
-        task.setViscExt(opts);
         task.setObjects(pPlane, pPolar);
+        task.setViscExt(opts);
         task.setOppList({2.0, 8.0, 14.0});
         task.run();
         while(!task.m_QueueVPW.empty()) {log += task.m_QueueVPW.front().message(); task.m_QueueVPW.pop();}
@@ -1338,26 +1347,31 @@ void TestFlow5Lib::viscExtRefusals()
 }
 
 
-void TestFlow5Lib::viscExtTaskCopiesTheDefaultAtConstruction()
+void TestFlow5Lib::viscExtTaskCopiesThePolarOptions()
 {
-    ViscExtOptions const saved = PlaneTask::s_ViscExt;
+    PlaneXfl *pPlane = fixture::makePlane("Test plane");
+    PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar");
     ViscExtOptions on;
     on.m_bSweepCorrection = true;
+    pPolar->setViscExt(on);
 
-    PlaneTask::s_ViscExt = on;
-    LLTTask::setDefaultViscExt(on);
     PlaneTask task;
+    QVERIFY(!task.viscExt().anyActive());             // nothing before setObjects
+    task.setObjects(pPlane, pPolar);
     LLTTask llt;
-    PlaneTask::s_ViscExt = ViscExtOptions();          // a later change does not affect the tasks already made
-    LLTTask::setDefaultViscExt(ViscExtOptions());
+    llt.setObjects(pPlane, pPolar);
+    pPolar->setViscExt(ViscExtOptions());              // a later change of the polar does not affect the tasks already set
     QVERIFY(task.viscExt()==on);
     QVERIFY(llt.viscExt()==on);
 
-    task.setViscExt(ViscExtOptions());
+    task.setViscExt(ViscExtOptions());                 // explicit override after setObjects
     QVERIFY(!task.viscExt().anyActive());
 
-    PlaneTask::s_ViscExt = saved;
-    LLTTask::setDefaultViscExt(saved);
+    // the options are part of the polar's definition: copied with it
+    pPolar->setViscExt(on);
+    PlanePolar copy;
+    copy.duplicateSpec(pPolar);
+    QVERIFY(copy.viscExt()==on);
 }
 
 
@@ -1365,7 +1379,6 @@ void TestFlow5Lib::viscExtOffLeavesStripResultsEmpty()
 {
     // with the extensions off nothing is computed: no per-strip extension results, and the operating points are
     // those of upstream (the CLI test and the evidence runs compare the numbers with the previous version)
-    QVERIFY(!PlaneTask::s_ViscExt.anyActive());
     PlaneXfl *pPlane = fixture::makePlane("Test plane");
     PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
     int nWOpps = 0;
@@ -1446,13 +1459,10 @@ namespace
 
     TailWakeRun runWithTailWake(ViscExtOptions const &opts, double forcedEta)
     {
-        ViscExtOptions const saved = PlaneTask::s_ViscExt;
-        PlaneTask::s_ViscExt = opts;
         tailwake::setForcedEta(forcedEta);
         PlaneXfl *pPlane = fixture::makePlane("Wake plane");
-        PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG, opts);
         tailwake::setForcedEta(-1.0);
-        PlaneTask::s_ViscExt = saved;
 
         TailWakeRun r;
         for(int i=0; i<Objects3d::nPOpps(); i++)
@@ -1721,7 +1731,6 @@ void TestFlow5Lib::blCaptureOnTheFly()
 {
     // a T1 viscous polar with XFoil on the fly, run with the BL capture off and on: same results, and with the
     // capture on every captured strip has a plausible boundary layer
-    ViscExtOptions const saved = PlaneTask::s_ViscExt;
     PlaneXfl *pPlane = fixture::makePlane("BL plane");
     std::vector<double> const alphas = {4.0};   // deg
 
@@ -1733,7 +1742,7 @@ void TestFlow5Lib::blCaptureOnTheFly()
         pPolar->setViscOnTheFly(true);
         ViscExtOptions opts;
         opts.m_bCaptureBL = bCapture;
-        PlaneTask::s_ViscExt = opts;
+        pPolar->setViscExt(opts);
         PlaneTask task;
         task.setKeepOpps(true);
         task.setObjects(pPlane, pPolar);
@@ -1746,7 +1755,6 @@ void TestFlow5Lib::blCaptureOnTheFly()
 
     PlaneOpp const *pOff = runOTF("OTF off", false);
     PlaneOpp const *pOn  = runOTF("OTF on", true);
-    PlaneTask::s_ViscExt = saved;
     QVERIFY2(pOff && pOn, "the OTF point did not converge");
 
     // option off identity: the capture only reads the BL
@@ -2073,10 +2081,10 @@ void TestFlow5Lib::bodyBLRefusesBadInput()
 void TestFlow5Lib::bodyBLOffByDefault()
 {
     // option off: no body BL result on the operating points and the fuselage drag is that of upstream (flat plate)
-    QVERIFY(!PlaneTask::s_ViscExt.m_bBodyBL);
-    QCOMPARE(PlaneTask::s_ViscExt.m_BodyBLXtr, 0.0);
     PlaneXfl *pPlane = fixture::makePlane("Test plane");
     PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+    QVERIFY(!pPolar->viscExt().m_bBodyBL);
+    QCOMPARE(pPolar->viscExt().m_BodyBLXtr, 0.0);
     int n = 0;
     for(int i=0; i<Objects3d::nPOpps(); i++)
     {
@@ -2135,9 +2143,10 @@ void TestFlow5Lib::bodyBLInTask()
         pPolar->setViscOnTheFly(true);
         pPolar->setIncludeFuseDrag(true);
         pPolar->setFuseDragMethod(PlanePolar::KARMANSCHOENHERR);
-        PlaneTask::s_ViscExt.m_bBodyBL = (bodyBL==1);
+        ViscExtOptions opts;
+        opts.m_bBodyBL = (bodyBL==1);
+        pPolar->setViscExt(opts);
         PlaneTask task;
-        PlaneTask::s_ViscExt = ViscExtOptions();
         task.setKeepOpps(true);
         task.setObjects(pPlane, pPolar);
         task.setOppList({0.0, 4.0});
@@ -2208,15 +2217,14 @@ namespace
     /** The fixture plane, T1 at 10 m/s, inviscid, uniform triangles; elastic main wing if bElastic */
     ElasticRun runElastic(bool bElastic, ElasticModel const &model, std::vector<double> const &alphas_deg, int decamberMode=0)
     {
-        ViscExtOptions const saved = PlaneTask::s_ViscExt;
         ViscExtOptions opts;
         opts.m_DecamberMode = decamberMode;
         opts.m_bAeroelastic = bElastic;
         opts.m_Elastic = model;
-        PlaneTask::s_ViscExt = opts;
         PlaneXfl *pPlane = fixture::makePlane("Elastic plane");
         PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar");
         pPolar->setVelocity(10.0); // m/s
+        pPolar->setViscExt(opts);
         ElasticRun r;
         {
             PlaneTask task;
@@ -2230,7 +2238,6 @@ namespace
                 task.m_QueueVPW.pop();
             }
         }
-        PlaneTask::s_ViscExt = saved;
 
         for(int i=0; i<Objects3d::nPOpps(); i++)
         {
@@ -2466,21 +2473,19 @@ namespace
 
     PropRun runWithProps(ViscExtOptions const &opts, xfl::enumPolarType type=xfl::T1POLAR)
     {
-        ViscExtOptions const saved = PlaneTask::s_ViscExt;
-        PlaneTask::s_ViscExt = opts;
         PlaneXfl *pPlane = fixture::makePlane("Prop plane");
         PlanePolar *pPolar = nullptr;
-        if(type==xfl::T1POLAR) pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        if(type==xfl::T1POLAR) pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG, opts);
         else
         {
             pPolar = fixture::makePolar(pPlane, type, "T2 polar");
+            pPolar->setViscExt(opts);
             PlaneTask task;
             task.setKeepOpps(true);
             task.setObjects(pPlane, pPolar);
             task.setOppList(ALPHAS_DEG);
             task.run();
         }
-        PlaneTask::s_ViscExt = saved;
 
         PropRun r;
         for(int i=0; i<Objects3d::nPOpps(); i++)
@@ -2861,9 +2866,9 @@ namespace
         ViscExtOptions opts;
         opts.m_DecamberMode = mode;
         PlaneTask task;
-        task.setViscExt(opts);
         task.setKeepOpps(true);
         task.setObjects(pPlane, pPolar);
+        task.setViscExt(opts);
         task.setOppList(alphas);
         task.run();
 
@@ -3228,7 +3233,6 @@ void TestFlow5Lib::surrogateFallbackOnTheFly()
     // - surrogate off: points with an unconverged strip are discarded (upstream), the others have no StripExt;
     // - surrogate on: the points converged without it are bit-identical; discarded points are recovered with
     //   flagged strips and a confidence >= s_ConfidenceMin, or still discarded
-    ViscExtOptions const saved = PlaneTask::s_ViscExt;
     PlaneXfl *pPlane = fixture::makePlane("Surrogate plane");
     std::vector<double> const alphas = SURROGATE_TEST_ALPHAS;   // deg
 
@@ -3241,7 +3245,7 @@ void TestFlow5Lib::surrogateFallbackOnTheFly()
         pPolar->setNCrit(SURROGATE_TEST_NCRIT);
         ViscExtOptions opts;
         opts.m_bSurrogateFallback = bSurrogate;
-        PlaneTask::s_ViscExt = opts;
+        pPolar->setViscExt(opts);
         PlaneTask task;
         task.setKeepOpps(true);
         task.setObjects(pPlane, pPolar);
@@ -3255,7 +3259,6 @@ void TestFlow5Lib::surrogateFallbackOnTheFly()
 
     std::map<double, PlaneOpp const*> const off = runOTF("OTF surrogate off", false);
     std::map<double, PlaneOpp const*> const on  = runOTF("OTF surrogate on", true);
-    PlaneTask::s_ViscExt = saved;
 
     int nRecovered = 0, nIdentical = 0;
     for(auto const &[alpha, pOff] : off)
@@ -3405,6 +3408,442 @@ void TestFlow5Lib::viscousLoopSecondWingUsesItsOwnTwist()
     }
     QVERIFY2(maxRel<1.e-2, qPrintable(QString("elevator strip Cd differs from the own-twist lookup by %1 (relative)").arg(maxRel)));
     globals::deleteObjects();
+}
+
+
+namespace
+{
+    /** non-default values of every option field, with two propellers and one elastic wing */
+    ViscExtOptions forkTestOptions()
+    {
+        ViscExtOptions opts;
+        opts.m_bSweepCorrection = true;
+        opts.m_DecamberMode = 1;
+        opts.m_bHysteresis = true;
+        opts.m_NcritBand = ViscExtOptions::NcritBandDLR;
+        opts.m_Tu_pct = 0.73;
+        opts.m_bCaptureBL = true;
+        opts.m_bTailWake = true;
+        opts.m_bTailWakeApply = true;
+        opts.m_bStallDiagnostics = true;
+        opts.m_LESPCrit = 0.31;
+        opts.m_bPropSlipstream = true;
+        opts.m_bPropForces = true;
+        PropDef nose;
+        nose.m_Name = "nose";
+        nose.m_Hub = Vector3d(-0.31, 0.0, 0.02);
+        nose.m_Diameter_m = 0.25;
+        nose.m_HubDiameter_m = 0.04;
+        nose.m_Thrust_N = 7.5;
+        nose.m_Torque_Nm = 0.3;
+        PropDef wing;
+        wing.m_Name = "wing é";               // non-ASCII: the names are stored as UTF-16
+        wing.m_Hub = Vector3d(0.1, 0.5, -0.03);
+        wing.m_Axis = Vector3d(-1.0, 0.02, 0.05);
+        wing.m_Diameter_m = 0.2;
+        wing.m_Rotation = -1;
+        wing.m_Mode = PropDef::Coefficients;
+        wing.m_CT = 0.11;
+        wing.m_CP = 0.05;
+        wing.m_rpm = 9000.0;
+        opts.m_Props = {nose, wing};
+        opts.m_bBodyBL = true;
+        opts.m_BodyBLXtr = 0.4;
+        opts.m_bAeroelastic = true;
+        opts.m_Elastic.m_FilePath = "/some/dir/wing.json";
+        WingStiffness stiff;
+        stiff.m_WingName = "Main wing";
+        stiff.m_xEA_c = 0.3;
+        stiff.m_y_m = {0.0, 0.5, 1.0};
+        stiff.m_GJ_Nm2 = {120.0, 80.0, 30.0};
+        stiff.m_EI_Nm2 = {900.0, 500.0, 100.0};
+        opts.m_Elastic.m_Wings = {stiff};
+        opts.m_bSurrogateFallback = true;
+        return opts;
+    }
+
+    /** distinctive values in every extension result of the point */
+    void fillForkTestResults(PlaneOpp *pPOpp, double seed)
+    {
+        for(int iw=0; iw<pPOpp->nWOpps(); iw++)
+        {
+            SpanDistribs &sd = pPOpp->WOpp(iw).m_SpanDistrib;
+            StripExt &ext = sd.m_Ext;
+            ext.resize(sd.nStations());
+            for(int m=0; m<ext.size(); m++)
+            {
+                double const v = seed + 100.0*iw + 0.25*m;
+                ext.m_Sweep_deg[m] = v+0.01;     ext.m_ReNormal[m] = 1.0e5*v;    ext.m_dClda2D[m] = v+0.03;
+                ext.m_LESP[m] = v+0.04;          ext.m_EtaT[m] = v+0.05;         ext.m_ClMargin[m] = v+0.06;
+                ext.m_VRatio[m] = v+0.07;        ext.m_VSlip[m] = Vector3d(v, -v, 2.0*v);
+                ext.m_SurrogateConfidence[m] = v+0.08;
+                ext.m_Flags[m] = StripExt::Clamped | (m%2 ? StripExt::BLCaptured : StripExt::LEStall);
+                ext.m_Decamber1_deg[m] = v+0.09; ext.m_Decamber2_deg[m] = -v;
+                ext.m_PanelForce[m] = Vector3d(v, 1.0, 2.0);
+                ext.m_PanelMoment[m] = Vector3d(3.0, v, 4.0);
+                ext.m_PanelM0[m] = Vector3d(5.0, 6.0, v);
+                ext.m_ElasticTwist_deg[m] = v+0.11; ext.m_BendDefl_m[m] = v+0.12;
+            }
+            StripBL &bl = ext.m_BL[0];
+            bl.bCaptured = true;
+            bl.xTop = {0.0, 0.5, 1.0}; bl.cfTop = {0.01, -0.001, 0.004}; bl.hTop = {2.5, 3.0, 1.6};
+            bl.dstarTop = {1e-4, 2e-3, 4e-3}; bl.thetaTop = {5e-5, 6e-4, 2e-3}; bl.ueTop = {0.1, 1.2, 0.95};
+            bl.xBot = {0.0, 1.0}; bl.cfBot = {0.02, 0.003}; bl.hBot = {2.6, 1.5};
+            bl.dstarBot = {1e-4, 3e-3}; bl.thetaBot = {4e-5, 2e-3}; bl.ueBot = {0.2, 0.9};
+            bl.xTrTop = 0.55; bl.xTrBot = 0.9; bl.xSepTop = 0.45; bl.xReatTop = 0.6; bl.xSepBot = -1.0; bl.xReatBot = -1.0;
+            bl.thetaTE = 0.0041; bl.hTE = 1.55+seed;
+        }
+        AeroelasticResult &ae = pPOpp->m_Aeroelastic;
+        ae.m_bValid = true; ae.m_bConverged = true; ae.m_nIter = 7; ae.m_MaxDelta_deg = 1.0e-4*seed;
+        ae.m_WingNames = {"Main wing"}; ae.m_TipTwist_deg = {-1.5}; ae.m_TipDefl_m = {0.02};
+        ae.m_Log = "iteration 1\niteration 2\n";
+        BodyBLResult &bb = pPOpp->m_BodyBL;
+        bb.m_bValid = true; bb.m_bEdgeVelocityFromCp = true; bb.m_bUeFallback = false; bb.m_bTransition = true;
+        bb.m_bLaminarSep = true; bb.m_bForcedTransition = false; bb.m_bTurbulentSep = true; bb.m_bBluntBase = true;
+        bb.m_Length_m = 1.2; bb.m_XTrOverL = 0.3; bb.m_XSepOverL = 0.95; bb.m_DragOverQ_m2 = 0.004+seed;
+        bb.m_FrictionOverQ_m2 = 0.003; bb.m_BaseOverQ_m2 = 0.0005; bb.m_WettedArea_m2 = 0.6; bb.m_FlatPlateOverQ_m2 = 0.0035;
+        bb.m_rTail_m = 0.01; bb.m_ThetaTail_m = 0.001; bb.m_HTail = 1.8; bb.m_UeTailOverV = 0.97;
+        bb.m_x_m = {0.0, 0.6, 1.2}; bb.m_r_m = {0.0, 0.05, 0.01}; bb.m_UeOverV = {0.0, 1.05, 0.97};
+        bb.m_Theta_m = {0.0, 2e-4, 1e-3}; bb.m_H = {2.2, 1.4, 1.8}; bb.m_Cf = {0.0, 0.004, 0.002};
+        bb.m_Log = "body BL log";
+    }
+
+    bool sameVec(std::vector<Vector3d> const &a, std::vector<Vector3d> const &b)
+    {
+        if(a.size()!=b.size()) return false;
+        for(size_t i=0; i<a.size(); i++)
+            if(a[i].x!=b[i].x || a[i].y!=b[i].y || a[i].z!=b[i].z) return false;   // exactly: the doubles are stored as such
+        return true;
+    }
+
+    bool sameBL(StripBL const &a, StripBL const &b)
+    {
+        return a.bCaptured==b.bCaptured
+            && a.xTop==b.xTop && a.cfTop==b.cfTop && a.hTop==b.hTop && a.dstarTop==b.dstarTop && a.thetaTop==b.thetaTop && a.ueTop==b.ueTop
+            && a.xBot==b.xBot && a.cfBot==b.cfBot && a.hBot==b.hBot && a.dstarBot==b.dstarBot && a.thetaBot==b.thetaBot && a.ueBot==b.ueBot
+            && a.xTrTop==b.xTrTop && a.xTrBot==b.xTrBot && a.xSepTop==b.xSepTop && a.xReatTop==b.xReatTop
+            && a.xSepBot==b.xSepBot && a.xReatBot==b.xReatBot && a.thetaTE==b.thetaTE && a.hTE==b.hTE;
+    }
+
+    bool sameExt(StripExt const &a, StripExt const &b)
+    {
+        if(a.m_BL.size()!=b.m_BL.size()) return false;
+        for(size_t i=0; i<a.m_BL.size(); i++) if(!sameBL(a.m_BL[i], b.m_BL[i])) return false;
+        return a.m_Sweep_deg==b.m_Sweep_deg && a.m_ReNormal==b.m_ReNormal && a.m_dClda2D==b.m_dClda2D && a.m_LESP==b.m_LESP
+            && a.m_EtaT==b.m_EtaT && a.m_ClMargin==b.m_ClMargin && a.m_VRatio==b.m_VRatio && sameVec(a.m_VSlip, b.m_VSlip)
+            && a.m_SurrogateConfidence==b.m_SurrogateConfidence && a.m_Flags==b.m_Flags
+            && a.m_Decamber1_deg==b.m_Decamber1_deg && a.m_Decamber2_deg==b.m_Decamber2_deg
+            && sameVec(a.m_PanelForce, b.m_PanelForce) && sameVec(a.m_PanelMoment, b.m_PanelMoment) && sameVec(a.m_PanelM0, b.m_PanelM0)
+            && a.m_ElasticTwist_deg==b.m_ElasticTwist_deg && a.m_BendDefl_m==b.m_BendDefl_m;
+    }
+
+    bool sameAeroelastic(AeroelasticResult const &a, AeroelasticResult const &b)
+    {
+        return a.m_bValid==b.m_bValid && a.m_bConverged==b.m_bConverged && a.m_nIter==b.m_nIter && a.m_MaxDelta_deg==b.m_MaxDelta_deg
+            && a.m_WingNames==b.m_WingNames && a.m_TipTwist_deg==b.m_TipTwist_deg && a.m_TipDefl_m==b.m_TipDefl_m && a.m_Log==b.m_Log;
+    }
+
+    bool sameBodyBL(BodyBLResult const &a, BodyBLResult const &b)
+    {
+        return a.m_bValid==b.m_bValid && a.m_bEdgeVelocityFromCp==b.m_bEdgeVelocityFromCp && a.m_bUeFallback==b.m_bUeFallback
+            && a.m_bTransition==b.m_bTransition && a.m_bLaminarSep==b.m_bLaminarSep && a.m_bForcedTransition==b.m_bForcedTransition
+            && a.m_bTurbulentSep==b.m_bTurbulentSep && a.m_bBluntBase==b.m_bBluntBase
+            && a.m_Length_m==b.m_Length_m && a.m_XTrOverL==b.m_XTrOverL && a.m_XSepOverL==b.m_XSepOverL
+            && a.m_DragOverQ_m2==b.m_DragOverQ_m2 && a.m_FrictionOverQ_m2==b.m_FrictionOverQ_m2 && a.m_BaseOverQ_m2==b.m_BaseOverQ_m2
+            && a.m_WettedArea_m2==b.m_WettedArea_m2 && a.m_FlatPlateOverQ_m2==b.m_FlatPlateOverQ_m2
+            && a.m_rTail_m==b.m_rTail_m && a.m_ThetaTail_m==b.m_ThetaTail_m && a.m_HTail==b.m_HTail && a.m_UeTailOverV==b.m_UeTailOverV
+            && a.m_x_m==b.m_x_m && a.m_r_m==b.m_r_m && a.m_UeOverV==b.m_UeOverV && a.m_Theta_m==b.m_Theta_m
+            && a.m_H==b.m_H && a.m_Cf==b.m_Cf && a.m_Log==b.m_Log;
+    }
+
+    bool hasNoExtensionData()
+    {
+        for(PlanePolar const *pPolar : Objects3d::planePolars())
+            if(!(pPolar->viscExt()==ViscExtOptions())) return false;
+        for(PlaneOpp const *pPOpp : Objects3d::planeOpps())
+        {
+            if(pPOpp->m_Aeroelastic.m_bValid || pPOpp->m_BodyBL.m_bValid) return false;
+            for(WingOpp const &wopp : pPOpp->m_WingOpp) if(!wopp.m_SpanDistrib.m_Ext.isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** the fixture plane with a T1 polar run at ALPHAS_DEG and a second polar without results */
+    PlanePolar *makeForkTestProject()
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Fork plane");
+        PlanePolar *pPolar = fixture::runT1Polar(pPlane, ALPHAS_DEG);
+        fixture::makePolar(pPlane, xfl::T2POLAR, "T2 plain");
+        return pPolar;
+    }
+
+    void addForkTestData(PlanePolar *pPolar)
+    {
+        pPolar->setViscExt(forkTestOptions());
+        int k = 0;
+        for(PlaneOpp *pPOpp : Objects3d::planeOpps())
+            if(pPolar->hasPOpp(pPOpp)) fillForkTestResults(pPOpp, double(++k));
+    }
+
+    QByteArray fileBytes(QString const &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+
+    bool writeBytes(QString const &path, QByteArray const &bytes)
+    {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(bytes)==bytes.size();
+    }
+
+    /** loads a project with FileIO, as the GUI does, and returns its messages */
+    bool loadWithLog(QString const &path, QString &log)
+    {
+        QFile f(path);
+        if(!f.open(QIODevice::ReadOnly)) return false;
+        QDataStream ar(&f);
+        FileIO loader;
+        QObject::connect(&loader, &FileIO::displayMessage, [&log](QString const &msg) {log += msg;});
+        return loader.serializeProjectFl5(ar, false);
+    }
+
+    /** the operating points of the polar in the order of the object store */
+    std::vector<PlaneOpp*> opps(PlanePolar const *pPolar)
+    {
+        std::vector<PlaneOpp*> list;
+        for(PlaneOpp *pPOpp : Objects3d::planeOpps()) if(pPolar->hasPOpp(pPOpp)) list.push_back(pPOpp);
+        return list;
+    }
+}
+
+
+void TestFlow5Lib::forkBlockRoundTrip()
+{
+    PlanePolar *pPolar = makeForkTestProject();
+    addForkTestData(pPolar);
+    std::vector<PlaneOpp*> const before = opps(pPolar);
+    QCOMPARE(int(before.size()), int(ALPHAS_DEG.size()));
+    // copies, since the objects are deleted
+    std::vector<std::vector<StripExt>> exts;
+    std::vector<AeroelasticResult> aes;
+    std::vector<BodyBLResult> bbs;
+    for(PlaneOpp const *pPOpp : before)
+    {
+        exts.emplace_back();
+        for(WingOpp const &wopp : pPOpp->m_WingOpp) exts.back().push_back(wopp.m_SpanDistrib.m_Ext);
+        aes.push_back(pPOpp->m_Aeroelastic);
+        bbs.push_back(pPOpp->m_BodyBL);
+    }
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    std::string const path = dir.filePath("fork.fl5").toStdString();
+    std::string log;
+    QVERIFY2(io::saveProject(path, log), log.c_str());
+    globals::deleteObjects();
+
+    QString qlog;
+    QVERIFY(loadWithLog(QString::fromStdString(path), qlog));
+    QVERIFY2(!qlog.contains("Warning"), qPrintable(qlog));
+    QCOMPARE(Objects3d::nPolars(), 2);
+    PlanePolar const *pLoaded = nullptr, *pPlain = nullptr;
+    for(PlanePolar const *p : Objects3d::planePolars())
+    {
+        if(p->name()=="T1 polar") pLoaded = p;
+        if(p->name()=="T2 plain") pPlain  = p;
+    }
+    QVERIFY(pLoaded && pPlain);
+    QVERIFY2(pLoaded->viscExt()==forkTestOptions(), pLoaded->viscExt().toString().c_str());
+    QVERIFY(pPlain->viscExt()==ViscExtOptions());
+
+    std::vector<PlaneOpp*> const after = opps(pLoaded);
+    QCOMPARE(after.size(), before.size());
+    for(size_t i=0; i<after.size(); i++)
+    {
+        QCOMPARE(after[i]->nWOpps(), int(exts[i].size()));
+        for(int iw=0; iw<after[i]->nWOpps(); iw++)
+        {
+            QVERIFY(!after[i]->WOpp(iw).m_SpanDistrib.m_Ext.isEmpty());
+            QVERIFY2(sameExt(after[i]->WOpp(iw).m_SpanDistrib.m_Ext, exts[i][iw]), qPrintable(QString("point %1 wing %2").arg(i).arg(iw)));
+        }
+        QVERIFY(sameAeroelastic(after[i]->m_Aeroelastic, aes[i]));
+        QVERIFY(sameBodyBL(after[i]->m_BodyBL, bbs[i]));
+    }
+
+    // a task copies the loaded options
+    PlaneTask task;
+    task.setObjects(Objects3d::plane(pLoaded->planeName()), const_cast<PlanePolar*>(pLoaded));
+    QVERIFY(task.viscExt()==forkTestOptions());
+}
+
+
+void TestFlow5Lib::forkBlockAbsentWithoutExtensionData()
+{
+    // without options and results the file is that of upstream: no block; with them, the upstream part is unchanged
+    PlanePolar *pPolar = makeForkTestProject();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    std::string log;
+    QString const plain = dir.filePath("plain.fl5"), withExt = dir.filePath("ext.fl5");
+    QVERIFY2(io::saveProject(plain.toStdString(), log), log.c_str());
+    addForkTestData(pPolar);
+    QVERIFY2(io::saveProject(withExt.toStdString(), log), log.c_str());
+
+    QByteArray const a = fileBytes(plain), b = fileBytes(withExt);
+    QVERIFY(!a.isEmpty());
+    QVERIFY(!a.contains(fl5fork::magic()));
+    QCOMPARE(b.indexOf(fl5fork::magic()), a.size());
+    QVERIFY(b.left(a.size())==a);
+
+    // options alone also write the block, without the results when the points are not saved
+    FileIO::setSavePlaneOpps(false);
+    QString const noOpps = dir.filePath("noopps.fl5");
+    bool const bSaved = io::saveProject(noOpps.toStdString(), log);
+    FileIO::setSavePlaneOpps(true);
+    QVERIFY2(bSaved, log.c_str());
+    globals::deleteObjects();
+    QString qlog;
+    QVERIFY(loadWithLog(noOpps, qlog));
+    QVERIFY2(!qlog.contains("Warning"), qPrintable(qlog));
+    QVERIFY(Objects3d::nPOpps()==0);
+    PlanePolar const *pLoaded = Objects3d::planePolarAt(0)->name()=="T1 polar" ? Objects3d::planePolarAt(0) : Objects3d::planePolarAt(1);
+    QVERIFY(pLoaded->viscExt()==forkTestOptions());
+}
+
+
+void TestFlow5Lib::forkBlockOldFileLoadsWithDefaults()
+{
+    makeForkTestProject();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    std::string log;
+    QString const path = dir.filePath("old.fl5");
+    QVERIFY2(io::saveProject(path.toStdString(), log), log.c_str());
+    globals::deleteObjects();
+    QString qlog;
+    QVERIFY(loadWithLog(path, qlog));
+    QVERIFY(Objects3d::nPolars()==2 && Objects3d::nPOpps()>0);
+    QVERIFY(hasNoExtensionData());
+    QVERIFY2(!qlog.contains("iscous extension"), qPrintable(qlog));   // nothing said about a block that is not there
+
+    // a project saved by a version without the block
+    QString const evis = qEnvironmentVariable("FLOW5_TEST_EVIS");
+    if(evis.isEmpty() || !QFileInfo(evis).isFile()) QSKIP("set FLOW5_TEST_EVIS to a copy of EvisMk2_v0.43.fl5");
+    QVERIFY2(!fileBytes(evis).contains(fl5fork::magic()), "the Evis project already has a fork block");
+    globals::deleteObjects();
+    qlog.clear();
+    QVERIFY(loadWithLog(evis, qlog));
+    QVERIFY(Objects3d::nPolars()>0);
+    QVERIFY(hasNoExtensionData());
+}
+
+
+void TestFlow5Lib::forkBlockTrailingJunkAndTruncation()
+{
+    PlanePolar *pPolar = makeForkTestProject();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    std::string log;
+    QString const plain = dir.filePath("plain.fl5"), withExt = dir.filePath("ext.fl5");
+    QVERIFY2(io::saveProject(plain.toStdString(), log), log.c_str());
+    addForkTestData(pPolar);
+    QVERIFY2(io::saveProject(withExt.toStdString(), log), log.c_str());
+    QByteArray const a = fileBytes(plain), b = fileBytes(withExt);
+    int const nPOpps = Objects3d::nPOpps();
+
+    // trailing data without the magic: ignored with a warning
+    QString const junk = dir.filePath("junk.fl5");
+    QVERIFY(writeBytes(junk, a + QByteArray("trailing junk, not a fork block")));
+    globals::deleteObjects();
+    QString qlog;
+    QVERIFY(loadWithLog(junk, qlog));
+    QVERIFY2(qlog.contains("unknown trailing data"), qPrintable(qlog));
+    QCOMPARE(Objects3d::nPOpps(), nPOpps);
+    QVERIFY(hasNoExtensionData());
+
+    // truncated blocks: the project loads, a warning is logged, the options are either restored or the defaults
+    int const magicSize = int(fl5fork::magic().size());
+    for(int cut : {a.size()+magicSize/2, a.size()+magicSize+2, a.size()+magicSize+10, (a.size()+b.size())/2, b.size()-5, b.size()-1})
+    {
+        QString const trunc = dir.filePath(QString("trunc%1.fl5").arg(cut));
+        QVERIFY(writeBytes(trunc, b.left(cut)));
+        globals::deleteObjects();
+        qlog.clear();
+        QVERIFY2(loadWithLog(trunc, qlog), qPrintable(QString("cut at %1").arg(cut)));
+        QVERIFY2(qlog.contains("Warning"), qPrintable(QString("cut at %1:\n").arg(cut) + qlog));
+        QCOMPARE(Objects3d::nPOpps(), nPOpps);
+        for(PlanePolar const *p : Objects3d::planePolars())
+            QVERIFY(p->viscExt()==ViscExtOptions() || p->viscExt()==forkTestOptions());
+    }
+}
+
+
+void TestFlow5Lib::forkBlockOppMismatchIsSkipped()
+{
+    PlanePolar *pPolar = makeForkTestProject();
+    addForkTestData(pPolar);
+    std::vector<PlaneOpp*> list = opps(pPolar);
+    QCOMPARE(int(list.size()), 3);
+    StripExt const ext1 = list[1]->WOpp(0).m_SpanDistrib.m_Ext;
+
+    QBuffer buffer;
+    QVERIFY(buffer.open(QIODevice::ReadWrite));
+    QString log;
+    {
+        QDataStream ar(&buffer);
+        QVERIFY(fl5fork::storeForkBlock(ar, true, log));
+    }
+
+    auto clearAll = [pPolar, &list]()
+    {
+        pPolar->setViscExt(ViscExtOptions());
+        for(PlaneOpp *pPOpp : list)
+        {
+            for(WingOpp &wopp : pPOpp->m_WingOpp) wopp.m_SpanDistrib.m_Ext.clear();
+            pPOpp->m_Aeroelastic = AeroelasticResult();
+            pPOpp->m_BodyBL = BodyBLResult();
+        }
+    };
+    auto reload = [&buffer, &log]() -> bool
+    {
+        log.clear();
+        buffer.seek(0);
+        QDataStream ar(&buffer);
+        return fl5fork::loadForkBlock(ar, log);
+    };
+
+    // point 1 no longer has the stored alpha: skipped, the others are restored
+    clearAll();
+    double const alpha1 = list[1]->alpha();
+    list[1]->setAlpha(alpha1+1.0);
+    QVERIFY(!reload());
+    QVERIFY2(log.contains("was not found"), qPrintable(log));
+    QVERIFY(pPolar->viscExt()==forkTestOptions());
+    QVERIFY(list[1]->WOpp(0).m_SpanDistrib.m_Ext.isEmpty() && !list[1]->m_BodyBL.m_bValid);
+    QVERIFY(!list[0]->WOpp(0).m_SpanDistrib.m_Ext.isEmpty() && !list[2]->WOpp(0).m_SpanDistrib.m_Ext.isEmpty());
+    list[1]->setAlpha(alpha1);
+
+    // a different strip count: skipped
+    clearAll();
+    SpanDistribs &sd = list[1]->WOpp(0).m_SpanDistrib;
+    std::vector<double> const cl = sd.m_Cl;
+    sd.m_Cl.push_back(0.0);
+    QVERIFY(!reload());
+    QVERIFY2(log.contains("strips"), qPrintable(log));
+    QVERIFY(list[1]->WOpp(0).m_SpanDistrib.m_Ext.isEmpty());
+    sd.m_Cl = cl;
+
+    // the first point is gone: the stored order no longer matches, the points are found by their keys
+    clearAll();
+    PlaneOpp *pFirst = list[0];
+    for(int i=0; i<Objects3d::nPOpps(); i++) if(Objects3d::POppAt(i)==pFirst) {Objects3d::removePOppAt(i); break;}
+    delete pFirst;
+    list.erase(list.begin());
+    QVERIFY(!reload());                                       // the record of the removed point is skipped
+    QVERIFY2(log.contains("was not found"), qPrintable(log));
+    QVERIFY(sameExt(list[0]->WOpp(0).m_SpanDistrib.m_Ext, ext1));
+    QVERIFY(!list[1]->WOpp(0).m_SpanDistrib.m_Ext.isEmpty());
 }
 
 

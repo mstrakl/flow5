@@ -81,6 +81,6 @@ struct FL5LIB_EXPORT SpanDistribs
         std::vector<double> m_StripPos;       /**< the span positions of the stations */
         std::vector<Vector3d> m_PtC4;        /**< the quarter chord points */
 
-        StripExt m_Ext;                      /**< run-time results of the viscous extensions; empty unless an extension filled it; not serialized */
+        StripExt m_Ext;                      /**< run-time results of the viscous extensions; empty unless an extension filled it; stored in the .fl5 fork block */
 };
 

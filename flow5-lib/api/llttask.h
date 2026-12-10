@@ -112,13 +112,10 @@ class LLTTask : public Task3d
         FL5LIB_EXPORT static int nSpanStations() {return s_NLLTStations;}
         FL5LIB_EXPORT static double relaxationFactor() {return s_RelaxMax;}
 
-        /** the viscous extension options of this task, copied from the default options at construction */
+        /** the viscous extension options of this task, copied from the plane polar by setObjects() */
         FL5LIB_EXPORT ViscExtOptions const &viscExt() const {return m_ViscExt;}
+        /** overrides the options copied from the plane polar; call after setObjects() */
         FL5LIB_EXPORT void setViscExt(ViscExtOptions const &opts) {m_ViscExt=opts;}
-
-        /** the default viscous extension options of new tasks, set by the GUI settings; all off = upstream results */
-        FL5LIB_EXPORT static ViscExtOptions const &defaultViscExt();
-        FL5LIB_EXPORT static void setDefaultViscExt(ViscExtOptions const &opts);
 
     private:
         double alphaInduced(int k) const;
@@ -184,7 +181,7 @@ class LLTTask : public Task3d
         SpanDistribs m_SpanDistribs;
 
         std::vector<sweepcorrection::SweepSection> m_SweepSec;   /**< sweep correction at the LLT stations 0..N; empty unless the option is active */
-        ViscExtOptions m_ViscExt;                    /**< the viscous extension options of this run, copied from s_ViscExt at construction */
+        ViscExtOptions m_ViscExt;                    /**< the viscous extension options of this run, copied from the plane polar by setObjects() */
 
 
         //    Output Data
@@ -195,7 +192,6 @@ class LLTTask : public Task3d
         static int s_IterLim;                       /**< The maximum number of iterations in the calculation */
         static int s_NLLTStations;                  /**< The number of LLT stations in the spanwise direction */
         static double s_RelaxMax;                   /**< The relaxation factor for the iterations */
-        static ViscExtOptions s_ViscExt;            /**< the default viscous extension options of new tasks */
         static double s_CvPrec;                     /**< Precision criterion to stop the iterations. The difference in induced angle at any span point between two iterations should be less than the criterion */
 
         std::vector<PlaneOpp*> m_PlaneOppList;

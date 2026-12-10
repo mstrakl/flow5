@@ -52,6 +52,7 @@
 #include <enums_objects.h>
 #include <polar3d.h>
 #include <vector3d.h>
+#include <viscext.h>
 
 #include <complex>
 
@@ -231,6 +232,12 @@ class FL5LIB_EXPORT PlanePolar : public Polar3d
         bool bIncludeOtherWingAreas() const {return m_bOtherWingsArea;}
         void setIncludeOtherWingAreas(bool bInclude) {m_bOtherWingsArea=bInclude;}
 
+        /** the viscous extension options of the analyses of this polar (Axis fork); all off = upstream results.
+         *  Stored in the fork block at the end of the .fl5 project (fl5forkblock.h), not in the upstream polar data */
+        ViscExtOptions const &viscExt() const {return m_ViscExt;}
+        /** sets the viscous extension options used by the next analyses of this polar */
+        void setViscExt(ViscExtOptions const &opts) {m_ViscExt=opts;}
+
         double extraDragTotal(double CL) const override;
         void recalcExtraDrag();
 
@@ -282,6 +289,8 @@ class FL5LIB_EXPORT PlanePolar : public Polar3d
         double   m_QInfSpec;           /**< the freestream velocity for type 1 & 5 polars */
 
         double m_XNeutralPoint;       /**< Neutral point position, calculated from d(XCp.Cl)/dCl >*/
+
+        ViscExtOptions m_ViscExt;     /**< Axis fork: the viscous extension options; default all off */
 
     public:
 

@@ -27,7 +27,7 @@
 
 /**
  * Propeller definitions as JSON text (Axis fork, viscous extensions item 8); used by the CLI (run-polar --props) and by the GUI
- * (stored in the application settings). The propellers are not stored in the .fl5 project.
+ * (stored in the application settings). In the .fl5 project they are stored with the plane polar's options (fl5forkblock.h).
  *
  * Format: {"propellers": [ {...}, ... ]} or directly the array. One propeller (SI units, body axes x aft, y right, z up):
  *     "name": "nose"                 optional

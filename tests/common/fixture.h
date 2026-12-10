@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <api/enums_objects.h>
+#include <api/viscext.h>
 
 class PlaneXfl;
 class PlanePolar;
@@ -45,8 +46,8 @@ namespace fixture
     /** Creates an inviscid polar of the given type without results and inserts it in the object stores */
     PlanePolar *makePolar(PlaneXfl *pPlane, xfl::enumPolarType type, std::string const &name);
 
-    /** Creates a T1 polar and runs it at the given angles of attack (degrees); the operating points are kept */
-    PlanePolar *runT1Polar(PlaneXfl *pPlane, std::vector<double> const &alphas_deg);
+    /** Creates a T1 polar with the given viscous extension options and runs it at the given angles of attack (degrees); the operating points are kept */
+    PlanePolar *runT1Polar(PlaneXfl *pPlane, std::vector<double> const &alphas_deg, ViscExtOptions const &viscExt=ViscExtOptions());
 
     /** Creates a T7 stability polar and runs it at the given control values; the operating points are kept */
     PlanePolar *runT7Polar(PlaneXfl *pPlane, std::vector<double> const &ctrls={0.0});

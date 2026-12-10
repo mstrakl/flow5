@@ -185,6 +185,10 @@ std::unique_ptr<PlanePolar> ncritband::makeBandPolar(PlanePolar const &source, d
     pBand->setPlaneName(source.planeName());
     pBand->setName(bandPolarName(source.name(), ncrit));
     pBand->setNCrit(ncrit);
+    // the band polar carries the source's extension options, except the band itself: running it does not make a band of the band
+    ViscExtOptions opts = source.viscExt();
+    opts.m_NcritBand = ViscExtOptions::NcritBandOff;
+    pBand->setViscExt(opts);
     pBand->setLineStipple(Line::DASH);   // same colour as the source polar, dashed: read as the band of that polar
     return pBand;
 }

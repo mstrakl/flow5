@@ -27,9 +27,9 @@
 
 /**
  * Opt-in viscous extensions (Axis fork).
- * The options are not part of the analysis definition: they are not stored in the .fl5 project nor in the polar XML.
- * They are set by the GUI (Analysis menu, "Viscous extensions...", persisted in the application settings) or by the
- * CLI (run-polar --ext). With all options off, the results are those of upstream flow5.
+ * The options belong to the plane polar (PlanePolar::viscExt()) and are stored with it in the fork block at the end of
+ * the .fl5 project (flow5-io-lib, fl5forkblock.h); they are not in the polar XML. The analysis tasks copy them from the
+ * polar in setObjects(). With all options off, the results are those of upstream flow5.
  * See meta/doc/viscous_extensions.md.
  */
 
@@ -93,8 +93,9 @@ struct FL5LIB_EXPORT ViscExtOptions
         bool m_bStallDiagnostics = false;   /**< key "diag" */
         double m_LESPCrit = 0.2;            /**< key "lesp_crit": critical leading edge suction parameter, dimensionless, > 0 */
 
-        // item 8: propeller slipstream (propslipstream.h); the propellers are not stored in the .fl5 project, they are set by the
-        // drivers (CLI run-polar --props <file.json>, GUI viscous extensions dialog) and are not part of toString()/fromKeyValues()
+        // item 8: propeller slipstream (propslipstream.h); the propellers are stored with the polar's options in the .fl5 fork
+        // block; they are set by the drivers (CLI run-polar --props <file.json>, GUI viscous extensions dialog) and are not part of
+        // toString()/fromKeyValues()
         bool m_bPropSlipstream = false;     /**< key "prop": add the slipstream of m_Props to the onset flow of the panel analysis */
         bool m_bPropForces = false;         /**< key "prop_forces": add the propellers' thrust and torque reaction to the plane's forces */
         std::vector<PropDef> m_Props;       /**< the propellers; used if m_bPropSlipstream */
@@ -116,7 +117,7 @@ struct FL5LIB_EXPORT ViscExtOptions
 
 
 /**
- * Run-time per-strip results of the viscous extensions; not serialized.
+ * Per-strip results of the viscous extensions; stored with the operating point in the .fl5 fork block (fl5forkblock.h).
  * Empty unless an extension has filled it; a filled StripExt has the size of the span distribution it belongs to.
  */
 struct FL5LIB_EXPORT StripExt

@@ -93,12 +93,10 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         static bool bViscInitVTwist() {return s_bViscInitTwist;}
         static void setViscInitVTwist(bool bInit) {s_bViscInitTwist=bInit;}
 
-        /** the viscous extension options of this task, copied from s_ViscExt at construction */
+        /** the viscous extension options of this task, copied from the plane polar by setObjects() */
         ViscExtOptions const &viscExt() const {return m_ViscExt;}
+        /** overrides the options copied from the plane polar; call after setObjects() */
         void setViscExt(ViscExtOptions const &opts) {m_ViscExt=opts;}
-
-        /** the default viscous extension options of new tasks, set by the GUI settings or the CLI; all off = upstream results */
-        static ViscExtOptions s_ViscExt;
 
         /**
          * Decambering (decamber=1): start the first operating point from these decambering angles, one per plane station, in degrees
@@ -237,7 +235,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         std::vector<Vector3d> m_ElasticDVLocal;   /**< local panel velocities of the twist increment, at unit speed; empty if untwisted */
         AeroelasticResult m_Aeroelastic;          /**< summary of the point being computed; copied to the PlaneOpp */
 
-        ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from s_ViscExt at construction so that a run is not affected by later changes of the static */
+        ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from the plane polar by setObjects() so that a run is not affected by later changes of the polar */
 
         // item 8: propeller slipstream; empty unless the option is on and applicable
         bool m_bPropActive{false};                     /**< true if the slipstream is applied in this run */

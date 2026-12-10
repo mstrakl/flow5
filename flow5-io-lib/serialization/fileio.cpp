@@ -32,6 +32,7 @@
 #include <QDir>
 
 #include <fileio.h>
+#include <fl5forkblock.h>
 
 #include <boat.h>
 #include <boat.h>
@@ -143,6 +144,12 @@ bool FileIO::serializeProjectFl5(QDataStream &ar, bool bIsStoring)
         serialize3dObjectsFl5(ar, bIsStoring, ArchiveFormat);
 
         serializeBtObjectsFl5(ar, bIsStoring);
+
+        // Axis fork: viscous extension data, appended after the upstream data and written only if there is some
+        QString forklog;
+        bool bFork = fl5fork::storeForkBlock(ar, s_bSavePOpps, forklog);
+        if(!forklog.isEmpty()) outputMessage(forklog);
+        if(!bFork) return false;
     }
     else
     {
@@ -200,6 +207,11 @@ bool FileIO::serializeProjectFl5(QDataStream &ar, bool bIsStoring)
                 pPlPolar->clearAVLCtrls();
             }
         }
+
+        // Axis fork: viscous extension data; a missing or unreadable block leaves the options off, the project is loaded
+        QString forklog;
+        fl5fork::loadForkBlock(ar, forklog);
+        if(!forklog.isEmpty()) outputMessage(forklog);
     }
     return true;
 }

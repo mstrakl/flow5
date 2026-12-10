@@ -120,7 +120,8 @@ namespace ncritband
 
     /**
      * Makes a copy of the polar's analysis definition, without results, named bandPolarName(), with its Ncrit set
-     * and the same plane, drawn with the source's colour and a dashed line. The source polar is not changed. The caller owns the copy (usually handed to Objects3d).
+     * and the same plane, drawn with the source's colour and a dashed line. Its viscous extension options are those of the
+     * source with the Ncrit band off. The source polar is not changed. The caller owns the copy (usually handed to Objects3d).
      */
     FL5LIB_EXPORT std::unique_ptr<PlanePolar> makeBandPolar(PlanePolar const &source, double ncrit);
 }

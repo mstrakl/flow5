@@ -385,9 +385,9 @@ namespace
     /** The task set-up of PlaneAnalysisDlg::analyze(), planeanalysisdlg.cpp:336 */
     void setupTask(PlaneTask &task, Plane *pPlane, PlanePolar *pPolar, std::vector<double> const &values, ViscExtOptions const &viscExt)
     {
-        task.setViscExt(viscExt);
         task.setKeepOpps(true);              // the operating points are moved to the object store, as for "Store operating points"
         task.setObjects(pPlane, pPolar);
+        task.setViscExt(viscExt);            // after setObjects, which copies the polar's options: the command line options replace them
         task.setComputeDerivatives(true);    // default of the GUI (Analysis3dSettings::bStabDerivatives) and of the library; T1 to T5 only
         if(pPolar->isType6())      task.setCtrlOppList(values);
         else if(pPolar->isType7()) task.setStabOppList(values);
@@ -496,7 +496,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         nThreads = parsed.options.value("--threads").toInt(&bOk);
         if(!bOk || nThreads<1 || nThreads>MAX_THREADS) err = QString("--threads must be an integer from 1 to %1 (found '%2')").arg(MAX_THREADS).arg(parsed.options.value("--threads"));
     }
-    // viscous extensions: all off unless given; the library's default options (PlaneTask::s_ViscExt) are not used
+    // viscous extensions: all off unless given; they replace the options stored with the polar
     ViscExtOptions viscExt;
     if(err.isEmpty() && parsed.options.contains("--ext"))
     {

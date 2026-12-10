@@ -50,8 +50,9 @@
 void XPlane::prepareNcritBand(std::vector<double> const &opplist, std::vector<T8Opp> const &ranges)
 {
     m_NcritBandQueue.clear();
-    ViscExtOptions const &opts = PlaneTask::s_ViscExt;
-    if(opts.m_NcritBand==ViscExtOptions::NcritBandOff || !m_pCurPlane || !m_pCurPlPolar) return;
+    if(!m_pCurPlane || !m_pCurPlPolar) return;
+    ViscExtOptions const &opts = m_pCurPlPolar->viscExt();
+    if(opts.m_NcritBand==ViscExtOptions::NcritBandOff) return;
 
     std::string why;
     if(!ncritband::isApplicable(*m_pCurPlPolar, why))

@@ -6,6 +6,7 @@ HEADERS += \
     api/utils-io.h \
     api/propjson.h \
     api/elasticio.h \
+    api/fl5forkblock.h \
     api/fileio.h \
     api/flow5-io-lib_global.h \
     api/serialization.h \

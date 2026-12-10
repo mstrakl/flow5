@@ -61,7 +61,6 @@
 #include <api/planexfl.h>
 #include <api/spandistribs.h>
 #include <api/planetask.h>
-#include <api/llttask.h>
 #include <api/viscext.h>
 
 #include <globals/mainframe.h>
@@ -480,10 +479,9 @@ void TestGui::viscExtDlgRoundTripsOptions()
     opts.m_BodyBLXtr         = 0.35;
     opts.m_bSurrogateFallback = true;
 
-    // static -> widgets -> static
+    // last used options -> widgets -> last used options
     ViscExtDlg::applyOptions(opts);
-    QVERIFY(PlaneTask::s_ViscExt==opts);
-    QVERIFY(LLTTask::defaultViscExt()==opts);
+    QVERIFY(ViscExtDlg::currentOptions()==opts);
     {
         ViscExtDlg dlg(m_pMainFrame);
         dlg.initDialog();
@@ -503,15 +501,14 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QVERIFY(pcbPreset);
         QVERIFY2(pcbPreset->currentText().startsWith("thermal"), qPrintable(pcbPreset->currentText()));
 
-        // "Restore defaults" then OK: all off in the library
+        // "Restore defaults" then OK: all off
         QDialogButtonBox *pButtons = dlg.findChild<QDialogButtonBox*>();
         QVERIFY(pButtons);
         pButtons->button(QDialogButtonBox::RestoreDefaults)->click();
         QVERIFY(!dlg.options().anyActive());
-        QVERIFY(PlaneTask::s_ViscExt==opts);  // not applied before OK
+        QVERIFY(ViscExtDlg::currentOptions()==opts);  // not applied before OK
         pButtons->button(QDialogButtonBox::Ok)->click();
-        QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());
-        QVERIFY(LLTTask::defaultViscExt()==ViscExtOptions());
+        QVERIFY(ViscExtDlg::currentOptions()==ViscExtOptions());
     }
 
     // settings round trip; unreadable settings give all off
@@ -523,11 +520,11 @@ void TestGui::viscExtDlgRoundTripsOptions()
         ViscExtDlg::saveSettings(settings);
         ViscExtDlg::applyOptions(ViscExtOptions());
         ViscExtDlg::loadSettings(settings);
-        QVERIFY2(PlaneTask::s_ViscExt==opts, PlaneTask::s_ViscExt.toString().c_str());
+        QVERIFY2(ViscExtDlg::currentOptions()==opts, ViscExtDlg::currentOptions().toString().c_str());
 
         settings.setValue("ViscExtDlg/Options", "sweep=1,nokey=2");
         ViscExtDlg::loadSettings(settings);
-        QVERIFY(PlaneTask::s_ViscExt==ViscExtOptions());
+        QVERIFY(ViscExtDlg::currentOptions()==ViscExtOptions());
     }
 
     // the extension results are span graph variables, appended after the upstream ones
@@ -646,14 +643,13 @@ void TestGui::stripOverlayScreenshots()
 {
     // a viscous T1 polar with XFoil on the fly and the BL capture, rendered to ./screens/; needs an OpenGL
     // platform (xcb on Xvfb: scripts/gui_screens.sh), skipped on the offscreen platform
-    ViscExtOptions const saved = PlaneTask::s_ViscExt;
     PlanePolar *pPolar = fixture::makePolar(m_pPlane, xfl::T1POLAR, "T1 OTF BL");
     pPolar->setVelocity(10.0);   // m/s
     pPolar->setViscous(true);
     pPolar->setViscOnTheFly(true);
     ViscExtOptions opts;
     opts.m_bCaptureBL = true;
-    PlaneTask::s_ViscExt = opts;
+    pPolar->setViscExt(opts);
     {
         PlaneTask task;
         task.setKeepOpps(true);
@@ -661,7 +657,6 @@ void TestGui::stripOverlayScreenshots()
         task.setOppList({6.0});   // deg
         task.run();
     }
-    PlaneTask::s_ViscExt = saved;
 
     PlaneOpp *pPOpp = nullptr;
     for(int i=0; i<Objects3d::nPOpps(); i++)
@@ -766,12 +761,11 @@ void TestGui::evisScreenshots()
     if(pPolar->isTriangleMethod()) pPlane->makeTriMesh(pPolar->bThickSurfaces());
     pPlane->restoreMesh();
 
-    ViscExtOptions const saved = PlaneTask::s_ViscExt;
     ViscExtOptions opts;
     opts.m_bCaptureBL = true;
     opts.m_bStallDiagnostics = true;
     opts.m_bSweepCorrection = true;
-    PlaneTask::s_ViscExt = opts;
+    pPolar->setViscExt(opts);
     {
         PlaneTask task;
         task.setKeepOpps(true);
@@ -779,7 +773,6 @@ void TestGui::evisScreenshots()
         task.setOppList({6.0});   // deg
         task.run();
     }
-    PlaneTask::s_ViscExt = saved;
 
     PlaneOpp *pPOpp = nullptr;
     for(int i=0; i<Objects3d::nPOpps(); i++)

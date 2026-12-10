@@ -41,8 +41,9 @@ class QLineEdit;
 
 /**
  * Settings of the opt-in viscous extensions (meta/doc/viscous_extensions.md).
- * The options are application settings, not part of the analysis: they apply to the analyses started afterwards,
- * through PlaneTask::s_ViscExt and LLTTask::defaultViscExt(). They are not stored in the project.
+ * The options belong to each plane polar (PlanePolar::viscExt(), stored in the .fl5 project). The dialog keeps the last
+ * used options as an application setting; MainFrame::onViscExtSettings() applies them to the current plane polar.
+ * M3 (planned): the dialog edits the options of the current polar and the new polars take the last used options.
  */
 class ViscExtDlg : public QDialog
 {
@@ -58,7 +59,7 @@ class ViscExtDlg : public QDialog
         ViscExtOptions options() const;
         void setOptions(ViscExtOptions const &opts);
 
-        /** sets the default options of the plane analyses (panel/VLM and LLT) */
+        /** sets the last used options, saved in the application settings */
         static void applyOptions(ViscExtOptions const &opts);
         static ViscExtOptions const &currentOptions();
 
@@ -110,4 +111,6 @@ class ViscExtDlg : public QDialog
         ElasticModel m_Elastic;   /**< item 15: the structure read from the file at the last accept() or setOptions() */
 
         QDialogButtonBox *m_pButtonBox;
+
+        static ViscExtOptions s_LastOptions; /**< the last used options; application setting */
 };

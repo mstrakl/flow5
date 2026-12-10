@@ -44,9 +44,7 @@
 #include "viscextdlg.h"
 
 #include <api/elasticio.h>
-#include <api/llttask.h>
 #include <api/ncritband.h>
-#include <api/planetask.h>
 #include <api/propjson.h>
 
 namespace
@@ -64,6 +62,9 @@ namespace
                      PropT, PropQ, PropCT, PropCP, PropRpm, PropNColumns};
     constexpr int PROP_TABLE_MIN_HEIGHT = 120; /**< pixels */
 }
+
+
+ViscExtOptions ViscExtDlg::s_LastOptions;
 
 
 ViscExtDlg::ViscExtDlg(QWidget *pParent) : QDialog(pParent)
@@ -587,14 +588,13 @@ void ViscExtDlg::accept()
 
 void ViscExtDlg::applyOptions(ViscExtOptions const &opts)
 {
-    PlaneTask::s_ViscExt = opts;
-    LLTTask::setDefaultViscExt(opts);
+    s_LastOptions = opts;
 }
 
 
 ViscExtOptions const &ViscExtDlg::currentOptions()
 {
-    return PlaneTask::s_ViscExt;
+    return s_LastOptions;
 }
 
 

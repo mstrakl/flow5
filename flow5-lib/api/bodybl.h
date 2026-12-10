@@ -48,7 +48,7 @@ struct FL5LIB_EXPORT BodyTriangle
 };
 
 
-/** Result of the body boundary layer computation for one operating point; run-time only, not serialized */
+/** Result of the body boundary layer computation for one operating point; stored with the operating point in the .fl5 fork block */
 struct FL5LIB_EXPORT BodyBLResult
 {
     bool   m_bValid = false;         /**< true if the computation ran and the values below are usable */

@@ -95,7 +95,7 @@ struct FL5LIB_EXPORT ElasticModel
 };
 
 
-/** The aeroelastic summary of an operating point; not serialized */
+/** The aeroelastic summary of an operating point; stored with it in the .fl5 fork block */
 struct FL5LIB_EXPORT AeroelasticResult
 {
     bool m_bValid = false;         /**< true if the aeroelastic option ran for this point */

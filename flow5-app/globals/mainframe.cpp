@@ -3883,9 +3883,28 @@ void MainFrame::on3dAnalysisSettings()
 
 void MainFrame::onViscExtSettings()
 {
+    // Axis fork, M1: the options are stored with the plane polar; the dialog shows those of the current polar and applies
+    // the accepted options to it. M3 reworks the dialog.
+    PlanePolar *pPolar = m_pXPlane->curPlPolar();
     ViscExtDlg dlg(this);
     dlg.initDialog();
-    dlg.exec();
+    if(pPolar) dlg.setOptions(pPolar->viscExt());
+    if(dlg.exec()!=QDialog::Accepted) return;
+
+    if(!pPolar)
+    {
+        displayMessage(tr("No plane polar is selected: the viscous extension options are kept for the next time and not applied to a polar.\n"), true);
+        return;
+    }
+    if(pPolar->isLocked())
+    {
+        displayMessage(tr("The polar %1 is being analysed: its viscous extension options are not changed.\n").arg(QString::fromStdString(pPolar->name())), true);
+        return;
+    }
+    if(pPolar->viscExt()==ViscExtDlg::currentOptions()) return;
+    pPolar->setViscExt(ViscExtDlg::currentOptions());
+    displayMessage(tr("Viscous extension options of the polar %1: %2\n").arg(QString::fromStdString(pPolar->name()), QString::fromStdString(pPolar->viscExt().toString())), false);
+    onProjectModified();
 }
 
 

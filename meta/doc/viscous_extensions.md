@@ -6,20 +6,25 @@ propeller slipstream, body boundary layer, polar surrogate and static aeroelasti
 
 - **Opt-in.** Every extension is off by default. With all of them off the results are those of upstream flow5, bit for
   bit (verified: `results/overnight/identity/README.md`).
-- **Not stored in the .fl5 project or in the polar XML.** The options are application settings (GUI) or command line
-  options (CLI). A project computed with extensions on does not record which were used: keep the CLI JSON output, or
-  note the settings, with the results.
-- **Strip results are run-time only.** The per-strip results of the extensions (see below) are not saved with the
-  operating points; a reloaded project has none.
+- **Stored with the plane polar in the .fl5 project** (not in the polar XML). Each plane polar has its own options,
+  including the propellers and the wing stiffness tables; the analyses of the polar use them. They are written in a
+  versioned block appended at the end of the .fl5 file, only if a polar has options other than the defaults or an
+  operating point has extension results: a project without extensions is byte-identical to that of upstream flow5,
+  and upstream flow5 opens a project with the block (it ignores it). Format: `flow5-io-lib/api/fl5forkblock.h`.
+- **Strip results are saved with the operating points** (when the operating points are saved), in the same block:
+  all per-strip results (including the captured boundary layers), the aeroelastic summary and the body boundary layer.
+  A block that cannot be read, or results that no longer match their operating point, are skipped with a warning in
+  the log; the project itself always loads.
 
 ## How the options are set
 
-- **GUI**: menu *Analysis* (plane module) -> *Viscous extensions...*. The options apply to the analyses started
-  afterwards; they are saved with the application settings and restored at the next start.
+- **GUI**: menu *Analysis* (plane module) -> *Viscous extensions...*. The dialog shows the options of the current
+  plane polar; OK applies them to that polar (the project is then modified). The last used options are also kept in
+  the application settings. Without a current polar, OK only keeps them as the last used options.
   *Restore defaults* turns every extension off.
 - **CLI** (`flow5-cli run-polar`; `flow5-cli --help` lists all options):
   - `--ext key=value[,key=value...]`: the options of the key table below. Without `--ext` every extension is off,
-    whatever the GUI settings are. The JSON output has an `"ext"` entry with all the options when at least one
+    whatever the GUI settings and the options stored with the polar are (to be reworked). The JSON output has an `"ext"` entry with all the options when at least one
     extension is on.
   - `--props <file.json>`: propellers of item 8; turns the slipstream on.
   - `--elastic <structure.json>`: wing stiffness of item 15; turns the aeroelastic twist on.
@@ -76,7 +81,7 @@ The extensions add per-strip results to the span distributions of the operating 
 delta1 and delta2 (deg), and a bitmask of flags (1 clamped polar lookup, 2 stall cell, 4 leading edge stall, 8 sweep corrected,
 16 BL captured, 32 small Cl margin, 64 decambered, 128 surrogate used).
 
-- They are **run-time only, not saved** with the operating points: a reloaded project has none.
+- They are saved with the operating points in the .fl5 fork block (see the top of this page).
 - GUI: 3D view *Strip overlay* (see item 4); span-distribution graph variables *Local sweep (deg)*, *Reynolds normal to c/4*,
   *2D dCl/dalpha (1/deg)*, *LESP*, *Tail dyn. pressure ratio eta_t*, *Cl margin to 2D Clmax*, *Stall flags (bitmask)*,
   *Slipstream speed ratio V/Vinf*, *Decambering delta1 (deg)*, *Decambering delta2 (deg)*; the curves are empty when no
@@ -281,7 +286,7 @@ outside the polar mesh.
 - The decambering corrects only the strip-wise lift and moment; drag, transition and Cp shape are not from a boundary layer.
 - Results past the polar mesh are clamped (strip flag 1, count in the log and JSON `clamped_strips`).
 - Multiple solutions: only the four start guesses are tried; unstable branches are not searched for.
-- Not serialized: the decambering angles of a reloaded project are lost (as all extension results).
+- The decambering angles are saved with the operating points (as all extension results).
 - Not combined with the propeller slipstream or the aeroelastic twist (see the exclusion table).
 
 ### Validation
@@ -459,7 +464,7 @@ header and the JSON has a warning.
 - XFoil's bubble lengths at low Re are typically 0.05c-0.10c shorter than measured (oil flow); the positions inherit
   this. Not validated against measurements here.
 - One BL per strip at the strip's Cl and Re; no spanwise BL flow (strip theory).
-- Run-time only: a reloaded project has no BL. Not available for interpolated polars or LLT.
+- Saved with the operating points. Not available for interpolated polars or LLT.
 - No per-strip BL graph in the GUI yet; use `--bl-csv`.
 
 ### Validation
@@ -547,7 +552,7 @@ warning to the task log.
 
 - Wake roll-up, contraction, the wing's vortex sheet and the tail's own downwash on the wake are not modelled; no added downwash by the wake.
 - Strip forces come from the strip sum of the panel pressures; for TRILINEAR panel methods the strip sum uses the vertex-averaged Cp (as upstream's strips), so the delta is approximate (< 1 % of the tail force).
-- No propeller wash (item 8). Not saved with the operating points (run-time only).
+- No propeller wash (item 8). eta_t is saved with the operating points (.fl5 fork block).
 - Not available for LLT (refused by the CLI; the LLT task does not use the option).
 
 ## 6 Stall diagnostics
@@ -610,7 +615,7 @@ Implementation: `flow5-lib/api/propslipstream.h`, `flow5-lib/analysis3d/propslip
 | `prop=1` | adds the slipstream of the propellers (needs propellers: `--props` in the CLI, the table in the GUI) |
 | `prop_forces=1` | also adds the thrust and the torque reaction of the propellers to the plane's forces and moments |
 
-**Propellers are not stored in the project** (no .fl5 change). They are defined
+**Propellers are stored with the plane polar's options** in the .fl5 fork block. They are defined
 - CLI: `run-polar ... --props <file.json>`; `--props` turns the slipstream on. `--ext prop=1` or `prop_forces=1` without
   `--props` is refused (exit 2), as is any error in the file (exit 2, message naming the file, the propeller and the key).
 - GUI: *Viscous extensions...* dialog, group "Propeller slipstream": check box, `prop_forces` check box, one table row per
