@@ -2151,7 +2151,6 @@ void TestFlow5Lib::bodyBLInTask()
 }
 
 
-QTEST_GUILESS_MAIN(TestFlow5Lib)
 namespace
 {
     /** a tractor in front of the root of the fixture's main wing, on the x axis (body axes: x aft, y right, z up) */
@@ -2717,4 +2716,5 @@ void TestFlow5Lib::decamberPostStallLowersTheLift()
 }
 
 
+QTEST_GUILESS_MAIN(TestFlow5Lib)
 #include "tst_flow5lib.moc"
