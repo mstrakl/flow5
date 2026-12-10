@@ -1,6 +1,6 @@
 # Overnight report: ideas_for_the_future.md (2026-12-09/10, branch feature/cli)
 
-32 local commits on `feature/cli` after `2b76185`, not pushed. Diff: 121 files, +21.3k/−78 lines.
+32 local commits (including this report) on `feature/cli` after `2b76185`, not pushed. Diff: 121 files, +21.3k/−78 lines.
 Every new option is off by default. With all options off, results are bit-identical to `2b76185` (evidence in E1).
 User documentation is in `meta/doc/viscous_extensions.md`.
 
