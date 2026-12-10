@@ -21,9 +21,9 @@ propeller slipstream, body boundary layer, polar surrogate and static aeroelasti
 ## How the options are set
 
 - **GUI**: menu *Analysis* (plane module) -> *Viscous extensions...*. The dialog shows the options of the current
-  plane polar; OK applies them to that polar (the project is then modified). The last used options are also kept in
-  the application settings and are the starting values of polars defined afterwards (duplicates and edited polars
-  keep their own options). If the polar has results and its options change, OK asks before deleting them; the dialog
+  plane polar; OK applies them to that polar (the project is then modified). Polars defined afterwards start with all
+  extensions off (duplicates and edited polars keep their own options). The last used options are kept in the
+  application settings; the dialog's *Last used* button loads them (disabled when they are all off). If the polar has results and its options change, OK asks before deleting them; the dialog
   title names the polar. Without a current polar, OK only keeps them as the last used options.
   *Restore defaults* turns every extension off.
 - **CLI** (`flow5-cli run-polar`; `flow5-cli --help` lists all options):
@@ -98,17 +98,14 @@ points or extra polars only. Keys and value ranges are those of `ViscExtOptions:
 | Library (`ViscExtOptions`) | all off | `tu` = 0.1 %, `lesp_crit` = 0.2 and `bodybl_xtr` = 0 are used only when their item is on |
 | CLI `run-polar` | the options stored with the polar; all off for a polar without stored options | `--ext-clear` forces all off; the JSON `"ext"` entry shows the effective options |
 | Project load (.fl5, polar XML) | the stored options; all off for files without them | old files and upstream files load with all off |
-| GUI, new plane polar | **the last used options**, kept in the application settings across sessions | one log line names them; *Restore defaults* in the dialog turns all off. An option switched on once (e.g. `prop`, `surrogate`) is also on for every polar defined later, in any project, until switched off |
+| GUI, new plane polar | all off (owner decision 2026-12-10, A24) | the last used options stay in the application settings; the dialog's *Last used* button loads them; a log line says so when they are not all off |
 | Upstream fixes U1, U2 | **always on**, no setting | U1: T6 viscous loop, second and later wings, own virtual twist. U2: zero-lift angle from the crossing nearest alpha = 0. Change results against upstream flow5; `meta/doc/upstream_fixes.md` |
 | Log messages | always | EXPERIMENTAL banner with `prop`; T7 note with `tailwake_apply`; note when `bodybl` cannot be applied. No effect on numbers |
 
-Recommended change (not implemented, owner decision): new GUI polars start with all extensions off, as the library
-and the CLI; the last used options are offered in the dialog instead of applied silently. Trade-off: the options must
-be re-selected for each new polar.
-
 ### Recommended settings by purpose
 
-Recommendations by the maturity of each item (validation sections below); they are not defaults.
+Recommendations by the maturity of each item (validation sections below), adopted by the owner on 2026-12-10 as the
+guidance for choosing options; they are not defaults (all defaults stay off).
 
 | Purpose | Settings | Why |
 |---|---|---|
@@ -1031,7 +1028,7 @@ polars. Bending is computed for output only. Option `elastic=1`; it needs a **st
 **Input.** CLI: `run-polar ... --elastic <structure.json>` reads the file and turns the option on (`--ext elastic=1`
 without a file is refused, exit 2; a bad file is refused, exit 2, with the file, item and expected value). GUI:
 *Viscous extensions...* → *Static aeroelastic twist*: checkbox and file path; the file is read at *OK* (a bad file is
-reported and the dialog stays open). The tables are stored with the polar; the last used file path is re-read at the next start for the default of new polars (option turned off with a warning if unreadable).
+reported and the dialog stays open). The tables are stored with the polar; the last used file path is re-read at the next start for the dialog's *Last used* button (option turned off with a warning if unreadable).
 
 ```json
 {

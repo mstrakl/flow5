@@ -502,9 +502,17 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QVERIFY(pcbPreset);
         QVERIFY2(pcbPreset->currentText().startsWith("thermal"), qPrintable(pcbPreset->currentText()));
 
-        // "Restore defaults" then OK: all off
+        // "Restore defaults": all off; "Last used" loads the last used options again (A24)
         QDialogButtonBox *pButtons = dlg.findChild<QDialogButtonBox*>();
         QVERIFY(pButtons);
+        pButtons->button(QDialogButtonBox::RestoreDefaults)->click();
+        QVERIFY(!dlg.options().anyActive());
+        QPushButton *ppbLastUsed = nullptr;
+        for(QAbstractButton *pb : pButtons->buttons()) if(pb->text()=="Last used") ppbLastUsed = qobject_cast<QPushButton*>(pb);
+        QVERIFY(ppbLastUsed);
+        QVERIFY(ppbLastUsed->isEnabled());
+        ppbLastUsed->click();
+        QVERIFY2(dlg.options()==opts, dlg.options().toString().c_str());
         pButtons->button(QDialogButtonBox::RestoreDefaults)->click();
         QVERIFY(!dlg.options().anyActive());
         QVERIFY(ViscExtDlg::currentOptions()==opts);  // not applied before OK
@@ -542,7 +550,7 @@ void TestGui::viscExtDlgRoundTripsOptions()
     QCOMPARE(PlaneOpp::variableName(19), std::string("Circulation"));
     QCOMPARE(PlaneOpp::variableName(20), std::string("Local sweep (deg)"));
 
-    // new polars defined by the user take the last used options; all off leaves the polar untouched
+    // new polars defined by the user start with all extensions off (A24); the return value says if last used options exist
     {
         PlanePolar polar;
         ViscExtDlg::applyOptions(ViscExtOptions());
@@ -550,12 +558,20 @@ void TestGui::viscExtDlgRoundTripsOptions()
         QVERIFY(polar.viscExt()==ViscExtOptions());
         ViscExtDlg::applyOptions(opts);
         QVERIFY(ViscExtDlg::applyDefaultsTo(&polar));
-        QVERIFY(polar.viscExt()==opts);
-        QVERIFY(!ViscExtDlg::applyDefaultsTo(nullptr));
-        // a polar carrying other options (as the definition dialogs' static polar can) gets the last used ones, also all off
-        ViscExtDlg::applyOptions(ViscExtOptions());
-        QVERIFY(!ViscExtDlg::applyDefaultsTo(&polar));
         QVERIFY(polar.viscExt()==ViscExtOptions());
+        QVERIFY(!ViscExtDlg::applyDefaultsTo(nullptr));
+        // a polar carrying other options (as the definition dialogs' static polar can) is reset to all off
+        polar.setViscExt(opts);
+        QVERIFY(ViscExtDlg::applyDefaultsTo(&polar));
+        QVERIFY(polar.viscExt()==ViscExtOptions());
+        // with all off as last used, the dialog's "Last used" button is disabled
+        ViscExtDlg::applyOptions(ViscExtOptions());
+        ViscExtDlg dlg(m_pMainFrame);
+        dlg.initDialog();
+        bool bFound = false;
+        for(QAbstractButton *pb : dlg.findChild<QDialogButtonBox*>()->buttons())
+            if(pb->text()=="Last used") {bFound = true; QVERIFY(!pb->isEnabled());}
+        QVERIFY(bFound);
     }
     ViscExtDlg::applyOptions(saved);
 }

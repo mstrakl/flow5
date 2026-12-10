@@ -309,6 +309,7 @@ void ViscExtDlg::setupLayout()
         m_pButtonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
         {
             m_pButtonBox->button(QDialogButtonBox::RestoreDefaults)->setToolTip(tr("All extensions off: upstream flow5 behaviour"));
+            m_ppbLastUsed = m_pButtonBox->addButton(tr("Last used"), QDialogButtonBox::ResetRole);
             connect(m_pButtonBox, SIGNAL(clicked(QAbstractButton*)), this, SLOT(onButton(QAbstractButton*)));
         }
 
@@ -333,6 +334,10 @@ void ViscExtDlg::setupLayout()
 void ViscExtDlg::initDialog()
 {
     setOptions(currentOptions());
+    bool const bHasLast = currentOptions()!=ViscExtOptions();
+    m_ppbLastUsed->setEnabled(bHasLast);
+    m_ppbLastUsed->setToolTip(bHasLast ? tr("Load the last used options: %1").arg(QString::fromStdString(currentOptions().toString()))
+                                       : tr("The last used options are all off"));
 }
 
 
@@ -555,6 +560,7 @@ void ViscExtDlg::onButton(QAbstractButton *pButton)
     if      (m_pButtonBox->button(QDialogButtonBox::Ok) == pButton)              accept();
     else if (m_pButtonBox->button(QDialogButtonBox::Cancel) == pButton)          reject();
     else if (m_pButtonBox->button(QDialogButtonBox::RestoreDefaults) == pButton) setOptions(ViscExtOptions());
+    else if (m_ppbLastUsed == pButton)                                           setOptions(currentOptions());
 }
 
 
@@ -611,8 +617,9 @@ ViscExtOptions const &ViscExtDlg::currentOptions()
 bool ViscExtDlg::applyDefaultsTo(PlanePolar *pPolar)
 {
     if(!pPolar) return false;
-    // always set: the polar definition dialogs copy their static polar, which may carry the options of the last edited polar
-    pPolar->setViscExt(s_LastOptions);
+    // always set: the polar definition dialogs copy their static polar, which may carry the options of the last edited polar.
+    // All off rather than the last used options (A24): an option switched on once must not silently reach later polars.
+    pPolar->setViscExt(ViscExtOptions());
     return s_LastOptions!=ViscExtOptions();
 }
 

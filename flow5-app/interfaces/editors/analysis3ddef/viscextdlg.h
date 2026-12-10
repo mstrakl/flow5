@@ -44,7 +44,8 @@ class QLineEdit;
  * Settings of the opt-in viscous extensions (meta/doc/viscous_extensions.md).
  * The options belong to each plane polar (PlanePolar::viscExt(), stored in the .fl5 project). The dialog keeps the last
  * used options as an application setting; MainFrame::onViscExtSettings() applies them to the current plane polar.
- * New polars defined by the user take the last used options (applyDefaultsTo()).
+ * New polars defined by the user start with all extensions off (applyDefaultsTo()); the dialog's "Last used" button loads
+ * the last used options.
  */
 class ViscExtDlg : public QDialog
 {
@@ -67,7 +68,8 @@ class ViscExtDlg : public QDialog
         static void applyOptions(ViscExtOptions const &opts);
         static ViscExtOptions const &currentOptions();
 
-        /** gives a newly defined polar the last used options; returns true if they differ from the defaults (caller logs it) */
+        /** gives a newly defined polar all extensions off (owner decision 2026-12-10, A24); returns true if the last used
+         *  options differ from all off, so that the caller can say how to load them */
         static bool applyDefaultsTo(PlanePolar *pPolar);
 
         static void loadSettings(QSettings &settings);
@@ -118,6 +120,7 @@ class ViscExtDlg : public QDialog
         ElasticModel m_Elastic;   /**< item 15: the structure read from the file at the last accept() or setOptions() */
 
         QDialogButtonBox *m_pButtonBox;
+        QPushButton *m_ppbLastUsed;   /**< loads s_LastOptions into the widgets */
 
         static ViscExtOptions s_LastOptions; /**< the last used options; application setting */
 };

@@ -10,6 +10,10 @@ of the lib changes since 7e77952, CLI, fork block, GUI): library, CLI and projec
 U1/U2 fixes always on (owner decision); new GUI polars take the last used options from QSettings (A24, recommended
 change: start all off). Identity check (results/overnight/identity) not re-run since 7e77952. Documented in
 meta/doc/viscous_extensions.md "Defaults and recommended settings", with recommended settings per purpose.
+Owner decisions: recommended settings per purpose adopted as guidance (defaults stay off); new GUI polars start with all
+extensions off, dialog button "Last used" loads the last used options (A24 resolved).
+Full suite with A24 (FLOW5_TEST_EVIS set): lib 142 + 1 skip, gui 14 + 2 skips, cli 56. Identity check stopped, open (STATUS.md).
+Release 7.65 = the commit before the v7.66 bump; feature/cli continues at 7.66.
 
 ## 2026-12-10 — viscous-extension options and strip results saved in the project (A1)
 
