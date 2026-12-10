@@ -185,6 +185,11 @@ std::vector<StripOverlayVariable> const &stripoverlay::variables()
                                                  "sweep corrected, polar lookup clamped, Cl margin below the limit, "
                                                  "stall cell, leading edge stall"), flagOverlayCategories(),
             [](SpanDistribs const &sd, int m) {return flagCategory(sd, m);}},
+        // item 15, static aeroelastic twist; elastic wings only
+        {tr("Elastic twist"),    tr("deg"),   tr("Elastic twist about the elastic axis, nose up > 0 (static aeroelastic twist)"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_ElasticTwist_deg, m);}},
+        {tr("Bending deflection"), tr("m"),   tr("Bending deflection of the elastic axis, up > 0; output only (static aeroelastic twist)"), {},
+            [](SpanDistribs const &sd, int m) {return extValue(sd.m_Ext.m_BendDefl_m, m);}},
         // item 4, BL capture: positions as fractions of the chord
         {tr("x_tr top"),         tr("x/c"),   tr("Top side transition position (BL capture)"), {},
             [](SpanDistribs const &sd, int m) {return blValue(sd, m, [](StripBL const &bl) {return bl.xTrTop;});}},

@@ -41,6 +41,8 @@
 
 #include <api/api.h>
 #include <api/bodybl.h>
+#include <api/elasticio.h>
+#include <api/wingbeam.h>
 #include <api/constants.h>
 #include <api/flow5-io.h>
 #include <api/foil.h>
@@ -555,6 +557,9 @@ class TestFlow5Lib : public QObject
         void decamberOffIsUpstream();
         void decamberLinearPolarKeepsTheLift();
         void decamberPostStallLowersTheLift();
+        void elasticBeamAnalytic();
+        void elasticJsonReader();
+        void elasticCoupledWing();
 };
 
 
@@ -1267,6 +1272,7 @@ void TestFlow5Lib::viscExtParsesEachKey_data()
     QTest::newRow("prop_forces")    << "prop_forces=1"     << QString(off).replace("prop_forces=0", "prop_forces=1");
     QTest::newRow("decamber 1")     << "decamber=1"        << QString(off).replace("decamber=0", "decamber=1");
     QTest::newRow("hysteresis")     << "hysteresis=1"      << QString(off).replace("hysteresis=0", "hysteresis=1");
+    QTest::newRow("elastic")        << "elastic=1"         << QString(off).replace("elastic=0", "elastic=1");
     QTest::newRow("off")            << "sweep=1,sweep=0"   << off;
 }
 
@@ -2148,6 +2154,279 @@ void TestFlow5Lib::bodyBLInTask()
     // the flat-plate value reported by the body BL run is the value of the run without it
     QVERIFY(std::fabs(runs[2].bl.m_FlatPlateOverQ_m2/runs[0].fuseDrag_m2-1.0)<1.e-9);
     QVERIFY(std::fabs(runs[2].fuseDrag_m2/runs[2].bl.m_DragOverQ_m2-1.0)<1.e-9);
+}
+
+
+namespace
+{
+    /** A uniform half wing of nStrips strips over [0, L], loaded uniformly */
+    wingbeam::HalfSpanLoads uniformHalfSpan(double L_m, int nStrips, double torquePerSpan_Nm_m, double forcePerSpan_N_m)
+    {
+        wingbeam::HalfSpanLoads loads;
+        double const dy = L_m/double(nStrips);
+        for(int k=0; k<nStrips; k++)
+        {
+            loads.yc_m.push_back((double(k)+0.5)*dy);
+            loads.dy_m.push_back(dy);
+            loads.torque_Nm.push_back(torquePerSpan_Nm_m*dy);
+            loads.force_N.push_back(forcePerSpan_N_m*dy);
+        }
+        return loads;
+    }
+
+    WingStiffness constantStiffness(std::string const &name, double GJ_Nm2, double EI_Nm2, double xEA_c)
+    {
+        WingStiffness w;
+        w.m_WingName = name;
+        w.m_xEA_c = xEA_c;
+        w.m_y_m = {0.0};
+        w.m_GJ_Nm2 = {GJ_Nm2};
+        w.m_EI_Nm2 = {EI_Nm2};
+        return w;
+    }
+
+    struct ElasticRun
+    {
+        std::vector<double> CL, Cm, tipTwist_deg, tipDefl_m;
+        std::vector<int> nIter;
+        std::vector<std::vector<double>> twist_deg;  /**< main wing strips */
+        int nPoints = 0;
+        std::string log;
+    };
+
+    /** The fixture plane, T1 at 10 m/s, inviscid, uniform triangles; elastic main wing if bElastic */
+    ElasticRun runElastic(bool bElastic, ElasticModel const &model, std::vector<double> const &alphas_deg, int decamberMode=0)
+    {
+        ViscExtOptions const saved = PlaneTask::s_ViscExt;
+        ViscExtOptions opts;
+        opts.m_DecamberMode = decamberMode;
+        opts.m_bAeroelastic = bElastic;
+        opts.m_Elastic = model;
+        PlaneTask::s_ViscExt = opts;
+        PlaneXfl *pPlane = fixture::makePlane("Elastic plane");
+        PlanePolar *pPolar = fixture::makePolar(pPlane, xfl::T1POLAR, "T1 polar");
+        pPolar->setVelocity(10.0); // m/s
+        ElasticRun r;
+        {
+            PlaneTask task;
+            task.setKeepOpps(true);
+            task.setObjects(pPlane, pPolar);
+            task.setOppList(alphas_deg);
+            task.run();
+            while(!task.m_QueueVPW.empty())
+            {
+                r.log += task.m_QueueVPW.front().message();
+                task.m_QueueVPW.pop();
+            }
+        }
+        PlaneTask::s_ViscExt = saved;
+
+        for(int i=0; i<Objects3d::nPOpps(); i++)
+        {
+            PlaneOpp const *pPOpp = Objects3d::POppAt(i);
+            if(!pPolar->hasPOpp(pPOpp)) continue;
+            r.nPoints++;
+            r.CL.push_back(pPOpp->aeroForces().CL());
+            r.Cm.push_back(pPOpp->aeroForces().Cm());
+            AeroelasticResult const &ae = pPOpp->m_Aeroelastic;
+            r.tipTwist_deg.push_back(ae.m_TipTwist_deg.empty() ? 0.0 : ae.m_TipTwist_deg.front());
+            r.tipDefl_m.push_back(ae.m_TipDefl_m.empty() ? 0.0 : ae.m_TipDefl_m.front());
+            r.nIter.push_back(ae.m_nIter);
+            r.twist_deg.push_back(pPOpp->WOpp(0).m_SpanDistrib.m_Ext.m_ElasticTwist_deg);
+        }
+        globals::deleteObjects();
+        return r;
+    }
+
+    std::string fixtureMainWingName()
+    {
+        PlaneXfl *pPlane = fixture::makePlane("Name plane");
+        std::string name = pPlane->wingAt(0)->name();
+        globals::deleteObjects();
+        return name;
+    }
+}
+
+
+void TestFlow5Lib::elasticBeamAnalytic()
+{
+    // uniform cantilever, constant GJ and EI, uniform loads m (N.m/m) and f (N/m), root clamped at y=0, free tip at y=L:
+    //   GJ theta'' = -m, theta(0)=0, GJ theta'(L)=0      =>  theta(y) = m/GJ (L y - y^2/2),  theta(L) = m L^2/(2 GJ)
+    //   EI w''''  = f,   w(0)=w'(0)=0, M(L)=V(L)=0      =>  w(L) = f L^4/(8 EI)
+    double const L = 1.2, m = 0.8, f = 15.0, GJ = 20.0, EI = 50.0;  // m, N.m/m, N/m, N.m^2, N.m^2
+    WingStiffness const stiff = constantStiffness("w", GJ, EI, 0.35);
+    std::string err;
+    QVERIFY2(stiff.check(err), err.c_str());
+    wingbeam::HalfSpanLoads const loads = uniformHalfSpan(L, 12, m, f);
+    wingbeam::HalfSpanDeflection defl;
+    QVERIFY2(wingbeam::solveHalfSpan(stiff, loads, defl, err), err.c_str());
+    for(size_t k=0; k<loads.yc_m.size(); k++)
+    {
+        double const y = loads.yc_m.at(k);
+        double const exact = m/GJ*(L*y - y*y/2.0);
+        QVERIFY2(std::abs(defl.theta_rad.at(k)-exact)<1.e-12, qPrintable(QString("theta(%1)=%2, exact %3").arg(y).arg(defl.theta_rad.at(k)).arg(exact)));
+        // w(y) = f y^2 (6L^2 - 4Ly + y^2)/(24 EI)
+        double const wExact = f*y*y*(6.0*L*L - 4.0*L*y + y*y)/(24.0*EI);
+        QVERIFY(std::abs(defl.w_m.at(k)-wExact)<1.e-3*std::abs(wExact)+1.e-12);
+    }
+    QVERIFY(std::abs(defl.tipTheta_rad - m*L*L/(2.0*GJ))<1.e-12);
+    double const wTip = f*L*L*L*L/(8.0*EI);
+    QVERIFY2(std::abs(defl.tipW_m/wTip-1.0)<1.e-3, qPrintable(QString("w tip %1, exact %2").arg(defl.tipW_m).arg(wTip)));
+
+    // a stiffness table: GJ doubles over the span; theta = int T/GJ, compared with a fine trapezoidal reference
+    WingStiffness tapered = stiff;
+    tapered.m_y_m = {0.0, L};
+    tapered.m_GJ_Nm2 = {GJ, 2.0*GJ};
+    tapered.m_EI_Nm2 = {EI, EI};
+    QVERIFY2(tapered.check(err), err.c_str());
+    QVERIFY(wingbeam::solveHalfSpan(tapered, loads, defl, err));
+    double ref = 0.0;
+    int const nRef = 200000;
+    for(int i=0; i<nRef; i++)
+    {
+        double const y0 = L*double(i)/nRef, y1 = L*double(i+1)/nRef;
+        ref += (m*(L-y0)/tapered.GJ(y0) + m*(L-y1)/tapered.GJ(y1))/2.0*(y1-y0);
+    }
+    QVERIFY2(std::abs(defl.tipTheta_rad/ref-1.0)<1.e-5, qPrintable(QString("tip %1, ref %2").arg(defl.tipTheta_rad).arg(ref)));
+
+    // sign of the strip torque: lift at c/4 ahead of an elastic axis at 35 % twists nose up; a nose-down Cm_c/4 reduces it
+    QVERIFY(wingbeam::stripTorque_Nm(100.0, 0.02, 0.2, 0.5, 0.0, 0.35)>0.0);
+    QVERIFY(std::abs(wingbeam::stripTorque_Nm(100.0, 0.02, 0.2, 0.5, 0.0, 0.35) - 100.0*0.02*0.2*0.5*0.10)<1.e-12);
+    QVERIFY(wingbeam::stripTorque_Nm(100.0, 0.02, 0.2, 0.5, 0.0, 0.15)<0.0);
+    QVERIFY(wingbeam::stripTorque_Nm(100.0, 0.02, 0.2, 0.0, -0.05, 0.35)<0.0);
+
+    // refusals
+    WingStiffness bad = stiff;
+    bad.m_GJ_Nm2 = {-1.0};
+    QVERIFY(!bad.check(err));
+    bad = stiff;
+    bad.m_y_m = {0.0, 0.0};
+    bad.m_GJ_Nm2 = {1.0, 1.0};
+    bad.m_EI_Nm2 = {1.0, 1.0};
+    QVERIFY(!bad.check(err));
+    bad = stiff;
+    bad.m_EI_Nm2 = {1.0, 2.0};
+    QVERIFY(!bad.check(err));
+}
+
+
+void TestFlow5Lib::elasticJsonReader()
+{
+    ElasticModel model;
+    QString err;
+    QByteArray const good = R"({"_comment": "illustrative", "wings": [{"name": "Main Wing", "x_ea_over_c": 0.4,
+                               "y_m": [0.0, 1.0], "GJ_Nm2": [20.0, 10.0], "EI_Nm2": 50.0}]})";
+    QVERIFY2(io::parseElasticModel(good, "test", model, err), qPrintable(err));
+    QCOMPARE(int(model.m_Wings.size()), 1);
+    WingStiffness const *pW = model.wing("Main Wing");
+    QVERIFY(pW!=nullptr);
+    QCOMPARE(pW->m_xEA_c, 0.4);
+    QVERIFY(std::abs(pW->GJ(0.5)-15.0)<1.e-12);
+    QVERIFY(std::abs(pW->EI(0.7)-50.0)<1.e-12);
+    QVERIFY(model.wing("main wing")==nullptr);   // case sensitive
+
+    // default elastic axis
+    QVERIFY(io::parseElasticModel(R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1}]})", "test", model, err));
+    QCOMPARE(model.m_Wings.front().m_xEA_c, WingStiffness::s_DefaultXEA);
+
+    // refusals: the model is left unchanged
+    ElasticModel const before = model;
+    QStringList const bad = {
+        "not json",
+        R"({"wings": []})",
+        R"({"wing": [{"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1}]})",
+        R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 1}]})",
+        R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1, "EA": 2}]})",
+        R"({"wings": [{"name": "W", "y_m": [0, 1], "GJ_Nm2": [1, 2, 3], "EI_Nm2": [1, 1]}]})",
+        R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 0, "EI_Nm2": 1}]})",
+        R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1, "x_ea_over_c": 1.5}]})",
+        R"({"wings": [{"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1}, {"name": "W", "y_m": 0, "GJ_Nm2": 1, "EI_Nm2": 1}]})",
+    };
+    for(QString const &text : bad)
+    {
+        QVERIFY2(!io::parseElasticModel(text.toUtf8(), "test", model, err), qPrintable(text));
+        QVERIFY(!err.isEmpty());
+        QVERIFY(model==before);
+    }
+    QVERIFY(!io::readElasticModel("/nonexistent/structure.json", model, err));
+}
+
+
+void TestFlow5Lib::elasticCoupledWing()
+{
+    std::string const wing = fixtureMainWingName();
+    std::vector<double> const alphas = {6.0};
+
+    ElasticRun const rigid = runElastic(false, ElasticModel(), alphas);
+    QCOMPARE(rigid.nPoints, 1);
+
+    // option off with a model: bit-identical to the default run, no strip results
+    ElasticModel model;
+    model.m_Wings.push_back(constantStiffness(wing, 5.0, 50.0, 0.5));
+    ElasticRun const off = runElastic(false, model, alphas);
+    QCOMPARE(off.nPoints, 1);
+    QVERIFY(off.CL.front()==rigid.CL.front());
+    QVERIFY(off.Cm.front()==rigid.Cm.front());
+    QVERIFY(off.twist_deg.front().empty());
+
+    // elastic axis at 50 % of the chord, behind the quarter-chord lift: nose-up twist, CL increases; stiffer -> rigid
+    std::vector<double> const GJs = {5.0, 50.0, 500.0, 1.e9};   // N.m^2
+    std::vector<ElasticRun> runs;
+    for(double GJ : GJs)
+    {
+        model.m_Wings.front() = constantStiffness(wing, GJ, 50.0, 0.5);
+        runs.push_back(runElastic(true, model, alphas));
+        ElasticRun const &r = runs.back();
+        if(r.nPoints!=1) qInfo("%s", r.log.c_str());
+        QCOMPARE(r.nPoints, 1);
+        qInfo("GJ=%g N.m2: CL=%.6f (rigid %.6f), Cm=%.6f (rigid %.6f), tip twist=%.5f deg, tip deflection=%.5f m, %d iterations",
+              GJ, r.CL.front(), rigid.CL.front(), r.Cm.front(), rigid.Cm.front(), r.tipTwist_deg.front(), r.tipDefl_m.front(), r.nIter.front());
+    }
+    for(size_t i=0; i<runs.size(); i++)
+    {
+        if(i+1==runs.size()) continue; // the rigid limit, checked below
+        QVERIFY2(runs.at(i).tipTwist_deg.front()>0.0, "x_ea > c/4 under positive lift: the tip twists nose up");
+        QVERIFY(runs.at(i).CL.front()>rigid.CL.front());
+        QVERIFY(runs.at(i).tipDefl_m.front()>0.0);
+        if(i>0)
+        {
+            QVERIFY(runs.at(i).tipTwist_deg.front()<runs.at(i-1).tipTwist_deg.front());
+            QVERIFY(runs.at(i).CL.front()-rigid.CL.front() < runs.at(i-1).CL.front()-rigid.CL.front());
+        }
+    }
+    // twist ~ 1/GJ for small twists
+    QVERIFY(std::abs(runs.at(2).tipTwist_deg.front()/runs.at(1).tipTwist_deg.front() - 0.1) < 0.02);
+    // very stiff: the rigid result within the coupling tolerance
+    QVERIFY(std::abs(runs.back().CL.front()-rigid.CL.front())<1.e-6);
+    QVERIFY(std::abs(runs.back().tipTwist_deg.front())<1.e-6);
+    QVERIFY(runs.back().tipDefl_m.front()>0.0);   // EI unchanged: the bending deflection remains
+    // twist grows from the root to the tip on each half
+    std::vector<double> const &tw = runs.at(1).twist_deg.front();
+    QVERIFY(!tw.empty());
+    QVERIFY(*std::max_element(tw.begin(), tw.end())>0.0);
+
+    // elastic axis ahead of the quarter chord: nose-down twist (washout), CL decreases
+    model.m_Wings.front() = constantStiffness(wing, 50.0, 50.0, 0.10);
+    ElasticRun const fwd = runElastic(true, model, alphas);
+    QCOMPARE(fwd.nPoints, 1);
+    QVERIFY(fwd.tipTwist_deg.front()<0.0);
+    QVERIFY(fwd.CL.front()<rigid.CL.front());
+
+    // torsional divergence: a very soft wing with the elastic axis far behind; the point is not stored
+    model.m_Wings.front() = constantStiffness(wing, 0.05, 50.0, 0.9);
+    ElasticRun const div = runElastic(true, model, alphas);
+    QCOMPARE(div.nPoints, 0);
+
+    // unknown wing name: the task refuses to run
+    model.m_Wings.front() = constantStiffness("no such wing", 50.0, 50.0, 0.5);
+    ElasticRun const unknown = runElastic(true, model, alphas);
+    QCOMPARE(unknown.nPoints, 0);
+
+    // combined with the decambering: refused (the task does not run)
+    model.m_Wings.front() = constantStiffness(wing, 50.0, 50.0, 0.5);
+    ElasticRun const withDecamber = runElastic(true, model, alphas, 1);
+    QCOMPARE(withDecamber.nPoints, 0);
+    QVERIFY(withDecamber.log.find("cannot be combined")!=std::string::npos);
 }
 
 

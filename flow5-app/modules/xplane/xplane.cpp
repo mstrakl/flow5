@@ -1261,6 +1261,18 @@ void XPlane::fillWOppCurve(PlanePolar const*pWPolar, PlaneOpp const *pPOpp, int 
             }
             break;
         }
+        case 30:  // item 15: elastic twist, deg, nose up > 0
+        case 31:  // item 15: bending deflection, length unit, up > 0
+        {
+            std::vector<double> const &ext = iVar==30 ? SD.m_Ext.m_ElasticTwist_deg : SD.m_Ext.m_BendDefl_m;
+            double const scale = iVar==30 ? 1.0 : Units::mtoUnit();
+            if(int(ext.size())!=nstation) break;
+            for (int i=0; i<nstation; i++)
+            {
+                pCurve->appendPoint(SD.m_StripPos.at(i)*Units::mtoUnit(), ext.at(i)*scale);
+            }
+            break;
+        }
     }
 }
 

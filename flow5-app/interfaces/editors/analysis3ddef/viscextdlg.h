@@ -33,8 +33,10 @@ class QCheckBox;
 class QComboBox;
 class QDialogButtonBox;
 class QDoubleSpinBox;
+class QPushButton;
 class QLabel;
 class QTableWidget;
+class QLineEdit;
 
 
 /**
@@ -76,6 +78,7 @@ class ViscExtDlg : public QDialog
         void onTuValue();
         void onAddProp();
         void onRemoveProp();
+        void onElasticFile();
 
     private:
         void setupLayout();
@@ -99,6 +102,11 @@ class ViscExtDlg : public QDialog
         QDoubleSpinBox *m_pdsbBodyXtr;
         QCheckBox *m_pchProp, *m_pchPropForces;
         QTableWidget *m_ptwProps;
+        QCheckBox *m_pchElastic;
+        QLineEdit *m_pleElasticFile;
+        QPushButton *m_ppbElasticFile;
+
+        ElasticModel m_Elastic;   /**< item 15: the structure read from the file at the last accept() or setOptions() */
 
         QDialogButtonBox *m_pButtonBox;
 };

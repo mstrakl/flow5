@@ -26,11 +26,14 @@
 #include <QDebug>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTableWidget>
@@ -40,6 +43,7 @@
 
 #include "viscextdlg.h"
 
+#include <api/elasticio.h>
 #include <api/llttask.h>
 #include <api/ncritband.h>
 #include <api/planetask.h>
@@ -252,6 +256,31 @@ void ViscExtDlg::setupLayout()
             pBodyBox->setLayout(pLayout);
         }
 
+        // item 15
+        QGroupBox *pElasticBox = new QGroupBox(tr("Static aeroelastic twist"));
+        {
+            QVBoxLayout *pLayout = new QVBoxLayout;
+            m_pchElastic = new QCheckBox(tr("Twist the wings elastically under load (T1, T2, T3)"));
+            m_pchElastic->setToolTip(tr("<p>Couples the wings' torsion to the panel/VLM solution: the strip loads twist each wing "
+                                        "listed in the structure file about its elastic axis (nose up &gt; 0), the twist changes "
+                                        "the strips' incidence, iterated to convergence. A diverged point is not stored. "
+                                        "The bending deflection is computed for output only.</p>"
+                                        "<p>The structure file is a JSON file with GJ(y) and EI(y) per wing name; "
+                                        "see meta/doc/viscous_extensions.md, section 15.</p>") + offNote);
+            connect(m_pchElastic, SIGNAL(clicked(bool)), this, SLOT(onEnableControls()));
+            m_pleElasticFile = new QLineEdit;
+            m_pleElasticFile->setToolTip(tr("The JSON structure file: wing names, elastic axis x/c, GJ and EI in N.m\u00b2 vs |y| in m"));
+            m_ppbElasticFile = new QPushButton(tr("Browse..."));
+            connect(m_ppbElasticFile, SIGNAL(clicked()), this, SLOT(onElasticFile()));
+            pLayout->addWidget(m_pchElastic);
+            QHBoxLayout *pFileLayout = new QHBoxLayout;
+            pFileLayout->addWidget(new QLabel(tr("Structure file:")));
+            pFileLayout->addWidget(m_pleElasticFile, 1);
+            pFileLayout->addWidget(m_ppbElasticFile);
+            pLayout->addLayout(pFileLayout);
+            pElasticBox->setLayout(pLayout);
+        }
+
         m_pButtonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
         {
             m_pButtonBox->button(QDialogButtonBox::RestoreDefaults)->setToolTip(tr("All extensions off: upstream flow5 behaviour"));
@@ -267,6 +296,7 @@ void ViscExtDlg::setupLayout()
         pMainLayout->addWidget(pDiagBox);
         pMainLayout->addWidget(pPropBox);
         pMainLayout->addWidget(pBodyBox);
+        pMainLayout->addWidget(pElasticBox);
         pMainLayout->addStretch();
         pMainLayout->addWidget(m_pButtonBox);
     }
@@ -298,6 +328,8 @@ ViscExtOptions ViscExtDlg::options() const
     opts.m_bPropForces       = m_pchPropForces->isChecked();
     QString err;
     if(!readProps(opts.m_Props, err)) opts.m_Props.clear(); // accept() refuses an invalid table
+    opts.m_bAeroelastic      = m_pchElastic->isChecked();
+    opts.m_Elastic           = m_Elastic;
     return opts;
 }
 
@@ -319,6 +351,9 @@ void ViscExtDlg::setOptions(ViscExtOptions const &opts)
     m_pdsbTu->setValue(opts.m_Tu_pct);  // updates the preset and the band through onTuValue()
     onTuValue();
     m_pdsbBodyXtr->setValue(opts.m_BodyBLXtr);
+    m_pchElastic->setChecked(opts.m_bAeroelastic);
+    m_Elastic = opts.m_Elastic;
+    m_pleElasticFile->setText(QString::fromStdString(opts.m_Elastic.m_FilePath));
     onEnableControls();
 }
 
@@ -330,6 +365,8 @@ void ViscExtDlg::onEnableControls()
     m_pcbTuPreset->setEnabled(m_pchNcritBand->isChecked());
     m_pdsbTu->setEnabled(m_pchNcritBand->isChecked());
     m_pdsbBodyXtr->setEnabled(m_pchBodyBL->isChecked());
+    m_pleElasticFile->setEnabled(m_pchElastic->isChecked());
+    m_ppbElasticFile->setEnabled(m_pchElastic->isChecked());
     m_pchPropForces->setEnabled(m_pchProp->isChecked());
     m_ptwProps->setEnabled(m_pchProp->isChecked());
 }
@@ -440,6 +477,14 @@ void ViscExtDlg::onRemoveProp()
 }
 
 
+void ViscExtDlg::onElasticFile()
+{
+    QString const path = QFileDialog::getOpenFileName(this, tr("Structure file"), QFileInfo(m_pleElasticFile->text()).absolutePath(),
+                                                      tr("JSON files (*.json);;All files (*)"));
+    if(!path.isEmpty()) m_pleElasticFile->setText(path);
+}
+
+
 void ViscExtDlg::onTuPreset()
 {
     double const Tu_pct = m_pcbTuPreset->currentData().toDouble();
@@ -499,6 +544,25 @@ void ViscExtDlg::accept()
         QMessageBox::warning(this, tr("Propellers"), tr("The propeller slipstream is on but no propeller is defined."));
         return;
     }
+    if(m_pchElastic->isChecked())
+    {
+        // item 15: the structure is read now, so that a bad file is reported here and not at the analysis
+        QString err;
+        ElasticModel model;
+        if(!io::readElasticModel(m_pleElasticFile->text().trimmed(), model, err))
+        {
+            QMessageBox::warning(this, tr("Static aeroelastic twist"),
+                                 tr("The structure file cannot be used:\n%1\n\nGive a valid file or uncheck the option.").arg(err));
+            return;
+        }
+        m_Elastic = model;
+    }
+    else
+    {
+        // keep the path for the next time, without the tables
+        m_Elastic = ElasticModel();
+        m_Elastic.m_FilePath = m_pleElasticFile->text().trimmed().toStdString();
+    }
     applyOptions(options());
     QDialog::accept();
 }
@@ -543,6 +607,21 @@ void ViscExtDlg::loadSettings(QSettings &settings)
             if(propjson::fromJson(props.toUtf8(), withProps.m_Props, perr)) applyOptions(withProps);
             else qWarning() << "Propeller settings ignored:" << perr;
         }
+        // item 15: the structure file, read again; the option is turned off if it cannot be read
+        QString const elasticPath = settings.value("ElasticFile", QString()).toString();
+        ViscExtOptions withElastic = currentOptions();
+        withElastic.m_Elastic = ElasticModel();
+        withElastic.m_Elastic.m_FilePath = elasticPath.toStdString();
+        if(withElastic.m_bAeroelastic)
+        {
+            QString elasticErr;
+            if(!io::readElasticModel(elasticPath, withElastic.m_Elastic, elasticErr))
+            {
+                qWarning() << "Static aeroelastic twist turned off:" << elasticErr;
+                withElastic.m_bAeroelastic = false;
+            }
+        }
+        applyOptions(withElastic);
     }
     settings.endGroup();
 }
@@ -554,6 +633,7 @@ void ViscExtDlg::saveSettings(QSettings &settings)
     {
         settings.setValue("Options", QString::fromStdString(currentOptions().toString()));
         settings.setValue("Propellers", QString::fromUtf8(propjson::toJson(currentOptions().m_Props)));
+        settings.setValue("ElasticFile", QString::fromStdString(currentOptions().m_Elastic.m_FilePath));
     }
     settings.endGroup();
 }

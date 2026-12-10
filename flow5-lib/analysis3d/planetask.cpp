@@ -24,6 +24,7 @@
 
 
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -219,6 +220,8 @@ bool PlaneTask::initializeTask()
                     "calculations; this polar is " + std::string(m_pPlPolar->isViscous() ? "interpolated" : "inviscid") +
                     ": no boundary layer is captured\n\n");
     }
+
+    if(!initializeAeroelastic()) return false; // viscous extensions, item 15
 
     traceStdLog(m_pPolar3d->name() + EOLstr);
 
@@ -1122,6 +1125,16 @@ bool PlaneTask::T6Loop()
 */
 void PlaneTask::addTwistedVelField(double QInf, double alpha, std::vector<Vector3d> &VField) const
 {
+    addTwistedVelField(QInf, alpha, m_gamma, VField);
+}
+
+
+/**
+ * Makes the field of freestream velocity vectors on panels with the twist of each plane station given in twist_deg.
+ * Used with m_gamma by the viscous loop, and with the elastic twist by the aeroelastic option (item 15).
+*/
+void PlaneTask::addTwistedVelField(double QInf, double alpha, std::vector<double> const &twist_deg, std::vector<Vector3d> &VField) const
+{
     if(!m_pPlane->isXflType()) return;
     PlaneXfl const *pPlaneXfl = dynamic_cast<PlaneXfl const*>(m_pPlane);
 
@@ -1154,7 +1167,7 @@ void PlaneTask::addTwistedVelField(double QInf, double alpha, std::vector<Vector
             //strips
             for(int iy=0; iy<surf.NYPanels(); iy++)
             {
-                double alfa = alpha + m_gamma.at(iStrip);
+                double alfa = alpha + twist_deg.at(iStrip);
                 Vector3d VStrip(QInf * cos(alfa*PI/180.0), 0.0, QInf * sin(alfa*PI/180.0));
                 for(int ix=0; ix<surf.NXPanels()*coef; ix++)
                 {
@@ -2418,6 +2431,21 @@ bool PlaneTask::T123458Loop()
 
         m_pPA->makeUnitDoubletStrengths(m_Alpha, m_Beta);
 
+        if(m_bAeroelastic)
+        {
+            // viscous extensions, item 15: replaces the rigid doublet strengths with those of the elastically twisted wings
+            m_pPA->m_uVLocal = uVLocal;
+            m_pPA->m_vVLocal = vVLocal;
+            m_pPA->m_wVLocal = wVLocal;
+            std::string elasticlog;
+            bool const bElasticOk = solveAeroelastic(elasticlog);
+            traceStdLog(elasticlog);
+            if(!bElasticOk)
+            {
+                m_bError = true;
+                continue;
+            }
+        }
 
         traceStdLog("       Calculating far field forces...\n");
 
@@ -2487,6 +2515,7 @@ bool PlaneTask::T123458Loop()
         m_pPA->m_wVLocal = wVLocal;
 
         m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal);
+        if(m_bAeroelastic) addElasticLocalVelocities(VLocal);
         if(m_bPropActive) addPropToCpInputs(VInf, VLocal);
         if(bDecambered) VLocal = m_DecULocal; // the local velocities of the decambered solution
         m_pPA->computeOnBodyCp(VInf, VLocal, m_pPA->m_Cp);
@@ -2501,6 +2530,7 @@ bool PlaneTask::T123458Loop()
             traceStdLog("\n          Error generating the operating point... discarding\n\n");
             continue;
         }
+        if(m_bAeroelastic) storeAeroelasticResults(pPOpp);
 
         if (isCancelled()) return true;
 
@@ -4326,3 +4356,371 @@ bool PlaneTask::setLinearSolution()
 
 
 
+
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * Viscous extensions, item 15: static aeroelastic twist (meta/doc/viscous_extensions.md, section 15).
+ * The elastic twist theta(y) of each strip is added to the strip's incidence through the virtual twist velocity field
+ * (addTwistedVelField, the mechanism of the viscous loop's m_gamma), as an increment of the right hand side on top of the
+ * rigid solution: the rigid result is unchanged when theta = 0. Loads -> beam -> theta -> re-solve, under-relaxed.
+ * ------------------------------------------------------------------------------------------------------------------ */
+
+/**
+ * Checks the aeroelastic input at the start of the task and sets m_bAeroelastic.
+ * @returns false, with the reason in the log, if the option is on and the structural input is unusable; the option is ignored
+ * with a warning in the log for the polar types and methods it does not support.
+ */
+bool PlaneTask::initializeAeroelastic()
+{
+    m_bAeroelastic = false;
+    if(!m_ViscExt.m_bAeroelastic) return true;
+
+    std::string const prefix = "Aeroelastic (elastic=1): ";
+    std::string err;
+    if(m_ViscExt.m_DecamberMode!=0 || m_ViscExt.propActive())
+    {
+        // the decambering and propeller loops re-solve the panel system after the aeroelastic loop and would discard its twist
+        traceStdLog(prefix + "error: the aeroelastic option cannot be combined with the decambering (decamber=1) or the propeller "
+                    "slipstream (prop=1); turn one of them off\nAborting analysis\n");
+        return false;
+    }
+    if(m_ViscExt.m_Elastic.isEmpty())
+    {
+        traceStdLog(prefix + "error: no wing stiffness data; give a structure JSON file (CLI --elastic <file>, or the Viscous "
+                    "extensions dialog)\nAborting analysis\n");
+        return false;
+    }
+    if(!m_ViscExt.m_Elastic.check(err))
+    {
+        traceStdLog(prefix + "error: " + err + "\nAborting analysis\n");
+        return false;
+    }
+    PlaneXfl const *pPlaneXfl = dynamic_cast<PlaneXfl const*>(m_pPlane);
+    if(!pPlaneXfl || !m_pPlPolar->isType123() || m_pPlPolar->isTriLinearMethod())
+    {
+        traceStdLog(prefix + "warning: implemented for T1, T2 and T3 polars of xfl-type planes with the VLM, quad panel or "
+                    "uniform triangle methods only; this analysis runs with RIGID wings\n\n");
+        return true;
+    }
+    for(WingStiffness const &stiff : m_ViscExt.m_Elastic.m_Wings)
+    {
+        WingXfl const *pWing = nullptr;
+        for(int iw=0; iw<pPlaneXfl->nWings(); iw++)
+            if(pPlaneXfl->wingAt(iw)->name()==stiff.m_WingName) pWing = pPlaneXfl->wingAt(iw);
+        if(!pWing)
+        {
+            std::string names;
+            for(int iw=0; iw<pPlaneXfl->nWings(); iw++) names += (iw ? ", \"" : "\"") + pPlaneXfl->wingAt(iw)->name() + "\"";
+            traceStdLog(prefix + "error: the wing \"" + stiff.m_WingName + "\" of the structure file is not in the plane; wings: "
+                        + names + "\nAborting analysis\n");
+            return false;
+        }
+        if(pWing->isFin())
+        {
+            traceStdLog(prefix + "error: the wing \"" + stiff.m_WingName + "\" is a fin; the elastic twist is applied in the "
+                        "plane of symmetry and is implemented for main wings and elevators only\nAborting analysis\n");
+            return false;
+        }
+        double const halfSpan_m = pWing->tipPos(); // m, root to tip along the planform
+        if(stiff.m_y_m.size()>1 && stiff.yMax()<halfSpan_m) // a single row is a constant
+        {
+            traceStdLog(prefix + std::format("warning: the stiffness table of \"{:s}\" ends at |y|={:g} m, the strips reach {:g} m: "
+                                             "GJ and EI are held constant beyond the last row\n", stiff.m_WingName, stiff.yMax(), halfSpan_m));
+        }
+        traceStdLog(prefix + std::format("wing \"{:s}\": x_ea/c={:g}, {:d} stiffness rows, GJ(0)={:g} N.m2, EI(0)={:g} N.m2\n",
+                                         stiff.m_WingName, stiff.m_xEA_c, stiff.m_y_m.size(), stiff.GJ(0.0), stiff.EI(0.0)));
+    }
+    traceStdLog("\n");
+    m_bAeroelastic = true;
+    return true;
+}
+
+
+/**
+ * The coupling loop of one T1/T2/T3 operating point, at unit speed. On entry m_pPA->m_Mu holds the rigid doublet strengths
+ * of (m_Alpha, m_Beta) and m_pPA->m_uVLocal... the unit local velocities. On exit, if converged, m_pPA->m_Mu holds the
+ * strengths of the twisted wing, m_ElasticDVLocal the local velocities of the twist increment, m_ElasticTwist_deg and
+ * m_ElasticDefl_m the deflections, m_Aeroelastic the summary.
+ * @returns false, with the reason in the log, if the loop diverged, did not converge or failed: the point must not be stored.
+ */
+bool PlaneTask::solveAeroelastic(std::string &log)
+{
+    int const nStations = m_pPlane->nStations();
+    m_ElasticTwist_deg.assign(nStations, 0.0);
+    m_ElasticDefl_m.assign(nStations, 0.0);
+    m_ElasticDVLocal.clear();
+    m_Aeroelastic = AeroelasticResult();
+    m_Aeroelastic.m_bValid = true;
+    log.clear();
+
+    int const nPanels = m_pPA->nPanels();
+    std::vector<double> const MuRigid = m_pPA->m_Mu;
+    std::vector<Vector3d> VLocalRigid, VLocal;
+    m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocalRigid);
+    std::vector<Vector3d> const VInf(nPanels, objects::windDirection(m_Alpha, m_Beta)); // unit speed
+
+    // the right hand side of the untwisted field: the twist increment is the difference to it, so that theta = 0 gives
+    // exactly the rigid solution whatever the differences between makeRHS and the unit RHS vectors
+    std::vector<double> const zeroTwist(nStations, 0.0);
+    std::vector<Vector3d> VField(nPanels, objects::windDirection(m_Alpha, m_Beta));
+    addTwistedVelField(1.0, m_Alpha, zeroTwist, VField);
+    std::vector<double> RHS0(m_pPA->m_uRHS.size(), 0.0), dRHS(m_pPA->m_uRHS.size(), 0.0);
+    m_pPA->makeRHS(VField, RHS0, nullptr);
+
+    std::vector<Vector3d> dVLocal(VLocalRigid.size()), dummyV(VLocalRigid.size()), dummyW(VLocalRigid.size());
+    std::vector<double> newTwist_deg, newDefl_m;
+    AeroelasticResult tips;
+
+    log += std::format("       Aeroelastic coupling (relax={:g}, tol={:g} deg, max {:d} iterations)\n",
+                       s_ElasticRelax, s_ElasticTol_deg, s_ElasticMaxIter);
+
+    double prevDelta_deg = -1.0;
+    int nGrowing = 0;
+    for(int it=1; it<=s_ElasticMaxIter; it++)
+    {
+        m_Aeroelastic.m_nIter = it;
+
+        // 1. the solution of the wing with the current twist, at unit speed
+        m_pPA->m_Mu = MuRigid;
+        std::fill(dVLocal.begin(), dVLocal.end(), Vector3d());
+        bool bTwisted = false;
+        for(double t : m_ElasticTwist_deg) if(std::abs(t)>0.0) {bTwisted = true; break;}
+        if(bTwisted)
+        {
+            std::fill(VField.begin(), VField.end(), objects::windDirection(m_Alpha, m_Beta));
+            addTwistedVelField(1.0, m_Alpha, m_ElasticTwist_deg, VField);
+            m_pPA->makeRHS(VField, dRHS, nullptr);
+            for(size_t i=0; i<dRHS.size(); i++) dRHS[i] -= RHS0.at(i);
+            m_pPA->backSubUnitRHS(dRHS.data(), nullptr, nullptr, nullptr, nullptr, nullptr);
+            if(m_pPlPolar->isQuadMethod())
+            {
+                for(int p=0; p<nPanels; p++) m_pPA->m_Mu[p] += dRHS.at(p);
+            }
+            else
+            {
+                // uniform triangles: the same value at the 3 vertices, as P3UniAnalysis::makeUnitDoubletStrengths
+                for(int p=0; p<nPanels; p++) for(int k=0; k<3; k++) m_pPA->m_Mu[3*p+k] += dRHS.at(p);
+            }
+            std::vector<double> const empty;
+            m_pPA->makeLocalVelocities(dRHS, empty, empty, dVLocal, dummyV, dummyW, objects::windDirection(m_Alpha, m_Beta));
+        }
+        VLocal = VLocalRigid;
+        for(size_t i=0; i<VLocal.size(); i++) VLocal[i] += dVLocal.at(i);
+        m_pPA->computeOnBodyCp(VInf, VLocal, m_pPA->m_Cp);
+
+        // 2. the speed of the point, as in T123458Loop
+        computeInducedForces(m_Alpha, m_Beta, 1.0);
+        double QInf = m_pPlPolar->velocity();
+        std::string strspeed;
+        if(m_pPlPolar->isType2())
+        {
+            bool bWarning = false;
+            QInf = computeBalanceSpeeds(m_Alpha, m_pPlPolar->mass(), bWarning, "", strspeed);
+        }
+        else if(m_pPlPolar->isType3()) QInf = computeGlideSpeed(m_Alpha, m_pPlPolar->mass(), strspeed);
+        if(!(QInf>0.0) || !std::isfinite(QInf))
+        {
+            log += std::format("       Aeroelastic error: no valid speed at iteration {:d} ({:s}); skipping the operating point\n", it, strspeed);
+            return false;
+        }
+
+        // 3. loads -> beam -> twist
+        std::string err;
+        if(!elasticTwistFromLoads(QInf, newTwist_deg, newDefl_m, tips, err))
+        {
+            log += "       Aeroelastic error: " + err + "; skipping the operating point\n";
+            return false;
+        }
+
+        double delta_deg = 0.0, maxTwist_deg = 0.0;
+        bool bFinite = true;
+        for(int i=0; i<nStations; i++)
+        {
+            if(!std::isfinite(newTwist_deg.at(i))) bFinite = false;
+            delta_deg = std::max(delta_deg, std::abs(newTwist_deg.at(i)-m_ElasticTwist_deg.at(i)));
+            maxTwist_deg = std::max(maxTwist_deg, std::abs(newTwist_deg.at(i)));
+        }
+        m_Aeroelastic.m_MaxDelta_deg = delta_deg;
+        std::string line = std::format("         iter={:3d}   max|dtheta|={:10.6f} deg   max|theta|={:9.5f} deg   V={:9.4f} m/s",
+                                       it, delta_deg, maxTwist_deg, QInf);
+        for(size_t iw=0; iw<tips.m_WingNames.size(); iw++)
+            line += std::format("   {:s}: tip theta={:8.4f} deg, w={:8.5f} m", tips.m_WingNames.at(iw), tips.m_TipTwist_deg.at(iw), tips.m_TipDefl_m.at(iw));
+        log += line + "\n";
+
+        if(!bFinite)
+        {
+            log += "       Aeroelastic error: non-finite elastic twist; skipping the operating point\n";
+            return false;
+        }
+        if(delta_deg<s_ElasticTol_deg)
+        {
+            // converged: the solution in m_pPA is that of m_ElasticTwist_deg, within the tolerance of newTwist_deg
+            m_ElasticDefl_m = newDefl_m;
+            m_ElasticDVLocal = dVLocal;
+            m_Aeroelastic.m_bConverged = true;
+            m_Aeroelastic.m_WingNames = tips.m_WingNames;
+            m_Aeroelastic.m_TipTwist_deg = tips.m_TipTwist_deg;
+            m_Aeroelastic.m_TipDefl_m = tips.m_TipDefl_m;
+            log += std::format("         --- Aeroelastic loop converged in {:d} iterations ---\n", it);
+            m_Aeroelastic.m_Log = log;
+            return true;
+        }
+
+        // torsional divergence: the twist leaves the small-angle range, or the change keeps growing
+        if(maxTwist_deg>s_ElasticTwistMax_deg)
+        {
+            log += std::format("       Aeroelastic error: DIVERGED, elastic twist {:g} deg > {:g} deg (above the torsional divergence "
+                               "dynamic pressure?); skipping the operating point\n", maxTwist_deg, s_ElasticTwistMax_deg);
+            return false;
+        }
+        nGrowing = (prevDelta_deg>=0.0 && delta_deg>prevDelta_deg) ? nGrowing+1 : 0;
+        prevDelta_deg = delta_deg;
+        if(nGrowing>=s_ElasticGrowthIters)
+        {
+            log += std::format("       Aeroelastic error: DIVERGED, the twist change grew for {:d} iterations (above the torsional "
+                               "divergence dynamic pressure?); skipping the operating point\n", nGrowing);
+            return false;
+        }
+
+        // 4. under-relaxed update
+        for(int i=0; i<nStations; i++)
+            m_ElasticTwist_deg[i] += s_ElasticRelax*(newTwist_deg.at(i)-m_ElasticTwist_deg.at(i));
+    }
+
+    log += std::format("       Aeroelastic error: unconverged after {:d} iterations, max|dtheta|={:g} deg; skipping the operating point\n",
+                       s_ElasticMaxIter, m_Aeroelastic.m_MaxDelta_deg);
+    return false;
+}
+
+
+/**
+ * Computes the strips' loads of the elastic wings from the current Cp/Mu at unit speed and solves their beams.
+ * @param QInf the speed of the operating point, m/s
+ * @param twist_deg, defl_m out: twist (deg, nose up > 0) and bending deflection (m) of each plane station; 0 on rigid wings
+ * @param tips out: the names and tip values of the elastic wings
+ */
+bool PlaneTask::elasticTwistFromLoads(double QInf, std::vector<double> &twist_deg, std::vector<double> &defl_m,
+                                      AeroelasticResult &tips, std::string &err)
+{
+    PlaneXfl *pPlaneXfl = dynamic_cast<PlaneXfl*>(m_pPlane);
+    if(!pPlaneXfl)
+    {
+        err = "not an xfl-type plane";
+        return false;
+    }
+    twist_deg.assign(m_pPlane->nStations(), 0.0);
+    defl_m.assign(m_pPlane->nStations(), 0.0);
+    tips = AeroelasticResult();
+
+    double const q_Pa = 0.5*m_pPlPolar->density()*QInf*QInf;
+    Vector3d CoG; // dummy, the strip moments about the CoG are not used here
+    double *Cp3Vtx = m_pPlPolar->isTriangleMethod() ? m_pP3A->m_Cp.data() : nullptr;
+    double *mu4 = m_pPlPolar->isQuadMethod() ? m_pP4A->m_Mu.data() : nullptr;
+    double *cp4 = m_pPlPolar->isQuadMethod() ? m_pP4A->m_Cp.data() : nullptr;
+
+    int iStation0 = 0;
+    for(int iw=0; iw<pPlaneXfl->nWings(); iw++)
+    {
+        WingXfl *pWing = pPlaneXfl->wing(iw);
+        int const nst = pWing->nStations();
+        WingStiffness const *pStiff = m_ViscExt.m_Elastic.wing(pWing->name());
+        if(!pStiff)
+        {
+            iStation0 += nst;
+            continue;
+        }
+
+        // strip Cl and Cm_c/4 from the panel pressures (or vortex forces), as updateVirtualTwist; unit speed
+        if(m_pPlPolar->isTriangleMethod())
+            pWing->panel3ComputeStrips(m_pP3A->m_Panel3, m_pPlPolar, CoG, m_Alpha, m_Beta, 1.0, Cp3Vtx, m_SpanDistFF[iw]);
+        else
+            pWing->panel4ComputeStrips(m_pP4A->m_Panel4, m_pPlPolar, CoG, m_Alpha, m_Beta, 1.0, cp4, mu4, m_SpanDistFF[iw]);
+        SpanDistribs const &sd = m_SpanDistFF.at(iw);
+
+        // each half wing is a cantilever clamped at the root; one-sided wings have one half (all strips y<0)
+        double tipTheta_rad = 0.0, tipW_m = 0.0;
+        bool bTipSet = false;
+        for(int side : {+1, -1})
+        {
+            std::vector<int> strips;
+            for(int m=0; m<nst; m++)
+                if((side>0 && sd.m_StripPos.at(m)>0.0) || (side<0 && sd.m_StripPos.at(m)<=0.0)) strips.push_back(m);
+            if(strips.empty()) continue;
+            std::sort(strips.begin(), strips.end(), [&sd](int a, int b) {return std::abs(sd.m_StripPos.at(a))<std::abs(sd.m_StripPos.at(b));});
+
+            // strip edges: the stations are the mid-points of their strips along the planform, from the root at 0
+            // (WingXfl::computeStations), so that each edge follows from the previous one: e_k = 2 yc_k - e_k-1
+            wingbeam::HalfSpanLoads loads;
+            double yEdge_m = 0.0;
+            for(int m : strips)
+            {
+                double const chord_m = sd.m_Chord.at(m);
+                double const area_m2 = sd.m_StripArea.at(m);
+                double const yc_m = std::abs(sd.m_StripPos.at(m));
+                loads.yc_m.push_back(yc_m);
+                loads.dy_m.push_back(2.0*(yc_m-yEdge_m));
+                yEdge_m = 2.0*yc_m - yEdge_m;
+                loads.torque_Nm.push_back(wingbeam::stripTorque_Nm(q_Pa, area_m2, chord_m, sd.m_Cl.at(m), sd.m_CmC4.at(m), pStiff->m_xEA_c));
+                loads.force_N.push_back(q_Pa*area_m2*sd.m_Cl.at(m));
+            }
+            wingbeam::HalfSpanDeflection defl;
+            std::string beamErr;
+            if(!wingbeam::solveHalfSpan(*pStiff, loads, defl, beamErr))
+            {
+                err = "wing \"" + pWing->name() + "\": " + beamErr;
+                return false;
+            }
+            for(size_t k=0; k<strips.size(); k++)
+            {
+                twist_deg[iStation0+strips.at(k)] = defl.theta_rad.at(k)*180.0/PI;
+                defl_m[iStation0+strips.at(k)]    = defl.w_m.at(k);
+            }
+            if(!bTipSet)
+            {
+                tipTheta_rad = defl.tipTheta_rad;
+                tipW_m = defl.tipW_m;
+                bTipSet = true;
+            }
+        }
+        tips.m_WingNames.push_back(pWing->name());
+        tips.m_TipTwist_deg.push_back(tipTheta_rad*180.0/PI);
+        tips.m_TipDefl_m.push_back(tipW_m);
+        iStation0 += nst;
+    }
+    return true;
+}
+
+
+/** Adds the local velocities of the converged elastic twist increment to the rigid ones, at unit speed */
+void PlaneTask::addElasticLocalVelocities(std::vector<Vector3d> &VLocal) const
+{
+    if(m_ElasticDVLocal.size()!=VLocal.size()) return; // untwisted: nothing to add
+    for(size_t i=0; i<VLocal.size(); i++) VLocal[i] += m_ElasticDVLocal.at(i);
+}
+
+
+/** Copies the aeroelastic results of the point to the operating point; StripExt is filled on the elastic wings only */
+void PlaneTask::storeAeroelasticResults(PlaneOpp *pPOpp) const
+{
+    if(!pPOpp) return;
+    pPOpp->m_Aeroelastic = m_Aeroelastic;
+    PlaneXfl const *pPlaneXfl = dynamic_cast<PlaneXfl const*>(m_pPlane);
+    if(!pPlaneXfl) return;
+    int iStation0 = 0;
+    for(int iw=0; iw<pPlaneXfl->nWings() && iw<int(pPOpp->m_WingOpp.size()); iw++)
+    {
+        WingXfl const *pWing = pPlaneXfl->wingAt(iw);
+        int const nst = pWing->nStations();
+        if(m_ViscExt.m_Elastic.wing(pWing->name()))
+        {
+            SpanDistribs &sd = pPOpp->m_WingOpp[iw].m_SpanDistrib;
+            if(sd.m_Ext.size()!=nst) sd.m_Ext.resize(nst);
+            for(int m=0; m<nst; m++)
+            {
+                sd.m_Ext.m_ElasticTwist_deg[m] = m_ElasticTwist_deg.at(iStation0+m);
+                sd.m_Ext.m_BendDefl_m[m]       = m_ElasticDefl_m.at(iStation0+m);
+            }
+        }
+        iStation0 += nst;
+    }
+}

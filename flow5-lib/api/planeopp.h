@@ -35,6 +35,7 @@
 #include <stabderivatives.h>
 #include <vector3d.h>
 #include <vorton.h>
+#include <wingbeam.h>
 #include <wingopp.h>
 
 #include <complex>
@@ -144,6 +145,7 @@ class FL5LIB_EXPORT PlaneOpp : public Opp3d
         bool m_bOut;               /**<  true if the interpolation of viscous properties was outside the Foil Polar mesh */
 
         std::string m_ViscClampSummary; /**< bounded summary of the worst viscous drag Cl/Re clamp for this point, if any; not serialized */
+        AeroelasticResult m_Aeroelastic; /**< static aeroelastic summary (viscous extension item 15); m_bValid is false unless the option was on; not serialized */
         BodyBLResult m_BodyBL;          /**< body boundary layer result (viscous extension item 9); m_bValid is false unless the option was on; not serialized */
 
         xfl::enumPolarType m_PolarType;   /**< defines the type of the parent PlanePolar */

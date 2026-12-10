@@ -51,6 +51,7 @@
 #include <QJsonArray>
 #include <QStringList>
 
+#include <api/elasticio.h>
 #include <api/ncritband.h>
 #include <api/objects2d.h>
 #include <api/objects3d.h>
@@ -481,7 +482,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     ParsedArgs parsed;
-    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv", "--props"}, {"--force"}, parsed);
+    err = parseArgs(rest, {"--plane", "--polar", "--values", "--save", "--csv", "--threads", "--log", "--ext", "--strip-csv", "--bl-csv", "--props", "--elastic"}, {"--force"}, parsed);
     if(err.isEmpty()) err = checkPositionals(parsed, 1, "<project.fl5>");
     if(err.isEmpty() && !parsed.options.contains("--plane")) err = "missing --plane <plane name>";
     if(err.isEmpty() && !parsed.options.contains("--polar")) err = "missing --polar <polar name>";
@@ -514,6 +515,17 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         err = "--ext prop=1 or prop_forces=1 needs the propellers: give --props <file.json>";
     if(err.isEmpty() && viscExt.m_DecamberMode!=0 && viscExt.m_bPropSlipstream)
         err = "--ext decamber=1 cannot be combined with --props (the decambering does not include the propeller slipstream)";
+    // item 15: the structure file turns the aeroelastic option on
+    if(err.isEmpty() && parsed.options.contains("--elastic"))
+    {
+        QString elasticErr;
+        if(io::readElasticModel(parsed.options.value("--elastic"), viscExt.m_Elastic, elasticErr)) viscExt.m_bAeroelastic = true;
+        else err = "--elastic: " + elasticErr;
+    }
+    if(err.isEmpty() && viscExt.m_bAeroelastic && viscExt.m_Elastic.isEmpty())
+        err = "--ext elastic=1 needs the wing stiffness file: give --elastic <structure.json>";
+    if(err.isEmpty() && viscExt.m_bAeroelastic && (viscExt.m_DecamberMode!=0 || viscExt.m_bPropSlipstream))
+        err = "--elastic cannot be combined with --ext decamber=1 or with --props: their loops replace the solution the aeroelastic loop builds on (not implemented)";
     if(!err.isEmpty()) return usageError("run-polar: "+err);
 
     QStringList merged;
@@ -561,6 +573,8 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         return fail(QString("polar '%1' is of type %2, which cannot be run; run-polar supports T1 to T7").arg(polarName, polarTypeName(pPolar->type())));
     if(!pPolar->isPanelMethod())
         return fail(QString("polar '%1' uses the LLT method, which run-polar does not support (panel and VLM methods only)").arg(polarName));
+    if(viscExt.m_bAeroelastic && (!pPolar->isType123() || pPolar->isTriLinearMethod()))
+        return fail(QString("polar '%1': the aeroelastic option (--elastic) is implemented for T1, T2 and T3 polars with the VLM, quad panel or uniform triangle methods only").arg(polarName));
     if(pPolar->planeName()!=pPlane->name())
         return fail(QString("polar '%1' belongs to plane '%2', not '%3'").arg(polarName, QString::fromStdString(pPolar->planeName()), planeName));
 
@@ -756,6 +770,15 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             }
             cols.append({"eta_t", etaT});
         }
+        if(viscExt.m_bAeroelastic)
+        {
+            // item 15: the first elastic wing's tip (y > 0 side); every wing in the "aeroelastic" object
+            AeroelasticResult const &ae = pOpp->m_Aeroelastic;
+            bool const bTip = ae.m_bValid && !ae.m_TipTwist_deg.empty();
+            cols.append({"tip_twist_deg", bTip ? ae.m_TipTwist_deg.front() : std::nan("")});
+            cols.append({"tip_defl_m",    bTip ? ae.m_TipDefl_m.front()    : std::nan("")});
+            cols.append({"elastic_iter",  ae.m_bValid ? double(ae.m_nIter) : std::nan("")});
+        }
         QJsonObject o;
         QStringList row;
         for(Column const &c : cols)
@@ -842,6 +865,25 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
             nOutOfRange++;
             ctx.warnings.append(QString("%1=%2%3: viscous interpolation outside the foil polars (%4)").arg(var.key).arg(keyOf(*pOpp), 0, 'g', 10)
                                 .arg(branchNote, QString::fromStdString(pOpp->m_ViscClampSummary)));
+        }
+        if(pOpp->m_Aeroelastic.m_bValid)
+        {
+            AeroelasticResult const &ae = pOpp->m_Aeroelastic;
+            QJsonObject a;
+            a["converged"] = ae.m_bConverged;
+            a["iterations"] = ae.m_nIter;
+            a["max_dtheta_deg"] = ctx.num(ae.m_MaxDelta_deg, "aeroelastic max twist change");
+            QJsonArray wings;
+            for(size_t iw=0; iw<ae.m_WingNames.size(); iw++)
+            {
+                QJsonObject w;
+                w["wing"] = QString::fromStdString(ae.m_WingNames.at(iw));
+                w["tip_twist_deg"] = ctx.num(ae.m_TipTwist_deg.at(iw), "aeroelastic tip twist");
+                w["tip_deflection_m"] = ctx.num(ae.m_TipDefl_m.at(iw), "aeroelastic tip deflection");
+                wings.append(w);
+            }
+            a["wings"] = wings;
+            o["aeroelastic"] = a;
         }
         if(!pOpp->m_ViscClampSummary.empty()) o["viscous_clamp"] = QString::fromStdString(pOpp->m_ViscClampSummary);
         if(pOpp->m_BodyBL.m_bValid)
@@ -964,6 +1006,7 @@ cli::Result cli::cmdRunPolar(QStringList const &args, Context &ctx)
         p["model"] = "actuator disk, momentum theory, uniform loading, slipstream tube with free-vortex swirl; see meta/doc/viscous_extensions.md section 8";
         r.json["propellers"] = p;
     }
+    if(viscExt.m_bAeroelastic) r.json["elastic_file"] = QString::fromStdString(viscExt.m_Elastic.m_FilePath);
     if(bBand)
     {
         QJsonObject b;

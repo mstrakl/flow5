@@ -138,6 +138,7 @@ HEADERS += \
     api/decambering.h \
     api/viscext.h \
     api/bodybl.h \
+    api/wingbeam.h \
     api/vortex.h \
     api/vorton.h \
     api/wingopp.h \
@@ -163,6 +164,7 @@ SOURCES += \
     analysis3d/tailwake.cpp \
     analysis3d/propslipstream.cpp \
     analysis3d/planetask_prop.cpp \
+    analysis3d/wingbeam.cpp \
     analysis3d/task3d.cpp \
     api/api.cpp \
     geom/geom2d/node2d.cpp \

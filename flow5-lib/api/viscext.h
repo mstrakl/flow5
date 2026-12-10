@@ -42,6 +42,7 @@
 #include <vector3d.h>
 #include <stripbl.h>
 #include <propslipstream.h>
+#include <wingbeam.h>
 
 
 struct FL5LIB_EXPORT ViscExtOptions
@@ -104,6 +105,10 @@ struct FL5LIB_EXPORT ViscExtOptions
         // item 9: body boundary layer
         bool m_bBodyBL = false;             /**< key "bodybl": body boundary layer drag replaces the flat-plate fuselage drag */
         double m_BodyBLXtr = 0.0;           /**< key "bodybl_xtr": forced transition at x/L in (0,1]; 0 = Michel's criterion */
+
+        // item 15: static aeroelastic twist (wingbeam.h); T1, T2 and T3 polars
+        bool m_bAeroelastic = false;        /**< key "elastic": couple the wings' elastic twist; needs m_Elastic, read from a JSON file (elasticio.h) */
+        ElasticModel m_Elastic;             /**< the stiffness of the elastic wings; not part of toString() (set from a file: CLI --elastic, GUI dialog) */
 };
 
 
@@ -155,4 +160,8 @@ struct FL5LIB_EXPORT StripExt
         std::vector<Vector3d> m_PanelMoment; /**< moment of m_PanelForce about the polar's CoG, in N.m/q and in body axes */
         std::vector<Vector3d> m_PanelM0;     /**< sum of (force point) x (panel force . wind normal), in N.m/q: the strip's part of AeroForces::M0 */
         std::vector<StripBL> m_BL;          /**< item 4: boundary layer of the strips, on-the-fly XFoil only; valid where the flag BLCaptured is set */
+
+        // item 15: static aeroelasticity; zero on rigid wings
+        std::vector<double> m_ElasticTwist_deg; /**< elastic twist about the elastic axis, in degrees, nose up > 0; added to the strip's incidence */
+        std::vector<double> m_BendDefl_m;       /**< bending deflection of the elastic axis, in m, up > 0; output only (no dihedral feedback) */
 };

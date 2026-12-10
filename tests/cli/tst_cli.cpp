@@ -1357,7 +1357,7 @@ void TestCli::runPolarExtAndStripCsv()
     QStringList const header = cli::stripCsvHeader("alpha_deg");
     QCOMPARE(lines.at(0), header.join(','));
     QCOMPARE(lines.at(0), QString("alpha_deg,wing,strip,y_m,chord_m,Re,Cl,ICd,PCd,XTrTop,XTrBot,VTwist_deg,converged,"
-                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,"
+                                  "sweep_deg,re_normal,dclda2d,lesp,cl_margin,eta_t,v_ratio,flags,elastic_twist_deg,bend_defl_m,"
                                   "xtr_top,xsep_top,xreat_top,bubble_len_top,xtr_bot,xsep_bot,xreat_bot,bubble_len_bot,theta_te,h_te,"
                                   "decamber1_deg,decamber2_deg"));
     QCOMPARE(lines.size(), 1 + 2*nStrips);

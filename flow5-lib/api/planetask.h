@@ -154,6 +154,13 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         bool decamberStep(double opp, double QInf, bool bMultiStart, double &error, std::string &log);
         bool decamberT12Point(double mass, std::string &log);
         void storeDecamberExt(PlaneOpp *pPOpp) const;
+        // viscous extensions, item 15: static aeroelastic twist (meta/doc/viscous_extensions.md section 15)
+        void addTwistedVelField(double QInf, double alpha, std::vector<double> const &twist_deg, std::vector<Vector3d> &VField) const;
+        bool initializeAeroelastic();
+        bool solveAeroelastic(std::string &log);
+        bool elasticTwistFromLoads(double QInf, std::vector<double> &twist_deg, std::vector<double> &defl_m, AeroelasticResult &tips, std::string &err);
+        void addElasticLocalVelocities(std::vector<Vector3d> &VLocal) const;
+        void storeAeroelasticResults(PlaneOpp *pPOpp) const;
 
         bool setLinearSolution();
 
@@ -223,6 +230,13 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
 
         BodyBLResult m_BodyBL;            /**< body boundary layer result of the point being computed (item 9); copied to the PlaneOpp */
 
+        // item 15: static aeroelastic twist of the point being computed
+        bool m_bAeroelastic{false};               /**< true if the option is on and applicable to this polar; set by initializeAeroelastic() */
+        std::vector<double> m_ElasticTwist_deg;   /**< elastic twist of each plane station, deg, nose up > 0; zero on rigid wings */
+        std::vector<double> m_ElasticDefl_m;      /**< bending deflection of each plane station, m, up > 0 */
+        std::vector<Vector3d> m_ElasticDVLocal;   /**< local panel velocities of the twist increment, at unit speed; empty if untwisted */
+        AeroelasticResult m_Aeroelastic;          /**< summary of the point being computed; copied to the PlaneOpp */
+
         ViscExtOptions m_ViscExt;         /**< the viscous extension options of this run; copied from s_ViscExt at construction so that a run is not affected by later changes of the static */
 
         // item 8: propeller slipstream; empty unless the option is on and applicable
@@ -256,6 +270,13 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         static double s_ViscRelax;
         static double s_ViscAlphaPrecision;
         static int s_ViscMaxIter;
+
+        // item 15: aeroelastic coupling loop; numerical settings, not physics
+        static constexpr double s_ElasticRelax        = 0.7;   /**< under-relaxation of the twist update; the fixed point theta_n+1 = theta_rigid + K theta_n converges if |1-w+wK|<1: -1.86<K<1 */
+        static constexpr double s_ElasticTol_deg      = 1.e-3; /**< convergence: largest twist change between two iterations, deg */
+        static constexpr int    s_ElasticMaxIter      = 100;   /**< iterations before the point is declared unconverged */
+        static constexpr double s_ElasticTwistMax_deg = 30.0;  /**< divergence: elastic twist beyond the small-angle range of the transpiration model, deg */
+        static constexpr int    s_ElasticGrowthIters  = 5;     /**< divergence: number of successive iterations with a growing twist change */
 
 };
 

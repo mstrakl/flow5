@@ -53,7 +53,7 @@ namespace
              "write the definition of a plane polar (the analysis, not its results) to a polar XML file (SI units)"},
             {"polar put", "polar put <project.fl5> <file.xml> --save <out.fl5> [--plane <name>] [--name <polar name>] [--replace] [--force]",
              "add a plane polar definition to a copy of the project (plane: --plane, else the one named in the XML); --replace replaces a polar of the same name and deletes its operating points"},
-            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--props <file.json>] [--log <file>] [--threads N] [--force]",
+            {"run-polar", "run-polar <project.fl5> --plane <plane name> --polar <polar name> (--range <start> <end> <step> | --values v1,v2,..) --save <out.fl5> [--csv <file.csv>] [--strip-csv <file.csv>] [--bl-csv <file.csv>] [--ext k=v,..] [--elastic <structure.json>] [--props <file.json>] [--log <file>] [--threads N] [--force]",
              "run a plane polar (T1 to T7, panel/VLM methods) at the given values on a copy of the project, as the GUI does; "
              "values: T1 and T2 and T3 alpha (deg), T4 speed (m/s), T5 beta (deg), T6 and T7 control parameter (dimensionless: T6 interpolates the polar's ranges from min (0) to max (1), T7 scales the flap settings); "
              "the JSON key 'variable' names it; --range includes the end value, --values are merged and sorted, a value already in the polar replaces that operating point; "
@@ -64,6 +64,9 @@ namespace
              "--props <file.json> turns on the propeller slipstream (actuator disks, T1 to T5 polars with the quad or uniform-triangle panel methods) "
              "with the propellers of the file ({\"propellers\": [{\"hub_m\": [x,y,z], \"axis\": [-1,0,0], \"diameter_m\": D, \"hub_diameter_m\": d, \"rotation\": 1, \"thrust_N\": T, \"torque_Nm\": Q}]} or \"CT\", \"CP\", \"rpm\"; body axes x aft, y right, z up); "
              "thrust and torque are reported per point under 'propellers' and added to the forces only with --ext prop_forces=1; "
+             "--elastic reads the wing stiffness file and turns on the static aeroelastic twist (key elastic; T1, T2, T3; VLM, quad panels, uniform triangles): "
+             "an \"aeroelastic\" object per point (converged, iterations, tip twist in deg nose up > 0, tip deflection in m) and the tip_twist_deg, tip_defl_m, elastic_iter CSV columns; "
+             "a diverged or unconverged point is not stored; "
              "exit 1 if not every value gave a stored point (the points that did are saved)"},
             {"modes", "modes <project.fl5> --plane <plane name> --polar <polar name> [--ctrl <value> | --all] [--csv <file.csv>] [--force]",
              "eigenvalues, modes (short period, phugoid, Dutch roll, roll, spiral as flow5 identifies them), eigenvectors, state matrices and stability derivatives of the stored T7 operating points "

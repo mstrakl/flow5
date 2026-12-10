@@ -29,6 +29,7 @@ The options are application settings, not part of the analysis definition.
 | `prop` | bool; needs propellers (CLI `--props <file.json>`, which also sets it) | 0 | 8 Propeller slipstream |
 | `prop_forces` | bool | 0 | 8 Propeller slipstream, add thrust and torque to the forces |
 | `bodybl_xtr` | number 0 to 1 | 0 | 9 Body BL: forced transition x/L, 0 = Michel's criterion |
+| `elastic` | bool; needs the structure file (`--elastic <file.json>`, which also turns it on) | 0 | 15 Static aeroelastic twist |
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
 
@@ -789,6 +790,134 @@ roughness; Reynolds number from the polar's viscosity and the point's speed; the
 vs Blasius 0.664/sqrt(Re_x) within 2 %, turbulent Cf vs 0.0592 Re_x^-0.2 within 10 %; prolate spheroid l/d = 5, Re = 1.5e7,
 frontal-area drag within a band around Hoerner's flat-plate x form-factor estimate; invalid input refused; option off:
 no result on the operating points.
+
+## 15 Static aeroelastic twist
+
+Static torsion (washout or wash-in) of the wings under load, coupled to the VLM/panel solution, for T1, T2 and T3
+polars. Bending is computed for output only. Option `elastic=1`; it needs a **structure file** (JSON, not in the
+.fl5 project: owner decision, no format change).
+
+**Input.** CLI: `run-polar ... --elastic <structure.json>` reads the file and turns the option on (`--ext elastic=1`
+without a file is refused, exit 2; a bad file is refused, exit 2, with the file, item and expected value). GUI:
+*Viscous extensions...* → *Static aeroelastic twist*: checkbox and file path; the file is read at *OK* (a bad file is
+reported and the dialog stays open) and again at the next start (option turned off with a warning if unreadable).
+
+```json
+{
+  "_comment": "illustrative values",
+  "wings": [
+    {"name": "Main Wing", "x_ea_over_c": 0.35,
+     "y_m": [0.0, 1.5], "GJ_Nm2": [20.0, 20.0], "EI_Nm2": [50.0, 50.0]}
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | The wing's name in the plane (case sensitive). Wings not listed are rigid. Fins are refused. |
+| `x_ea_over_c` | Elastic axis, fraction of the local chord from the leading edge, 0 to 1. Default 0.35 (ASSUMPTION: typical spar box, not owner-verified) |
+| `y_m` | \|y\| from the wing root along the planform (the strips' span coordinate `m_StripPos`), m, strictly increasing |
+| `GJ_Nm2`, `EI_Nm2` | Torsional and flapwise bending stiffness, N.m^2, > 0; arrays of the size of `y_m`, or one number (constant) |
+
+Linear interpolation in the tables; beyond the last row the last value is used (the task log warns when the strips
+reach beyond the table). Keys starting with `_` and `comment` are ignored, any other unknown key is an error.
+
+### Model
+
+Each half wing is a cantilever beam along the planform span coordinate, **clamped at the wing root** (the inner edge of
+the first strip, y = 0) and free at the tip; one-sided wings have one half. Per strip k (area S, chord c, Cl and
+Cm_c/4 from the panel pressures, as `updateVirtualTwist`):
+
+- torsion moment about the elastic axis, positive nose up:
+  `M_k = q S c (Cl (x_ea/c - 1/4) + Cm_c/4)`, q = 1/2 rho V^2 of the point (lift at c/4; `wingbeam::stripTorque_Nm`);
+- normal force, positive up: `F_k = q S Cl`.
+
+The loads are uniform over each strip. St-Venant torsion and Euler-Bernoulli bending (`wingbeam::solveHalfSpan`):
+
+    T(y) = int_y^tip m(s) ds,          theta(y) = int_0^y T/GJ ds          (GJ theta')' = -m, theta(0)=0, GJ theta'(tip)=0
+    V(y) = int_y^tip f(s) ds,  M_b(y) = int_y^tip V ds,  w' = int_0^y M_b/EI,  w = int_0^y w'     (EI w'')'' = f, w(0)=w'(0)=0
+
+T, V and M_b are integrated exactly; theta, w' and w by the trapezoidal rule with 16 sub-steps per strip (exact for
+theta with piecewise constant loads and GJ; error O((dy/16)^2) on w). Strip edges from the station mid-points
+(`WingXfl::computeStations`): e_k = 2 y_k - e_k-1, e_0 = 0.
+
+**Coupling.** theta(y) is added to each strip's incidence through the virtual-twist velocity field of the viscous
+loop (`PlaneTask::addTwistedVelField`, the mechanism of `m_gamma`; small-angle transpiration, the mesh is not
+deformed). It enters as an increment of the right hand side over the rigid one,
+`dRHS = RHS(V_twisted) - RHS(V_rigid)`, back-substituted with the factorized matrix and added to the rigid doublet
+strengths and local velocities: theta = 0 reproduces the rigid solution exactly. The elastic twist is kept separate
+from `m_gamma`, so the viscous lookups see the twisted Cl as a geometric incidence. Per point
+(`PlaneTask::solveAeroelastic`): solve -> speed (T2 balance, T3 glide, T1 fixed) -> strip loads -> beam -> theta_new;
+theta <- theta + 0.7 (theta_new - theta); converged when max|theta_new - theta| < 0.001 deg.
+
+| Setting (`planetask.h`) | Value | Why |
+|---|---|---|
+| `s_ElasticRelax` | 0.7 | the fixed point theta = theta_0 + K theta converges for -1.86 < K < 1 |
+| `s_ElasticTol_deg` | 0.001 deg | twist change between iterations |
+| `s_ElasticMaxIter` | 100 | then *unconverged* |
+| `s_ElasticTwistMax_deg` | 30 deg | *diverged*: beyond the small-angle range |
+| `s_ElasticGrowthIters` | 5 | *diverged*: the twist change grew 5 times in a row |
+
+A diverged, unconverged or failed point is **not stored**; the task log says why (`Aeroelastic error: DIVERGED ...`,
+with the iteration history), and the CLI reports the value as missing (exit 1). Torsional divergence (K -> 1: lift
+ahead of the elastic axis, soft GJ, high q) shows as a growing twist.
+
+**Outputs.**
+- `StripExt::m_ElasticTwist_deg` (deg, nose up > 0) and `m_BendDefl_m` (m, up > 0), on the elastic wings only.
+- `PlaneOpp::m_Aeroelastic`: converged, iterations, last max twist change, tip twist and tip deflection per elastic
+  wing (y > 0 tip), iteration log.
+- CLI: per point `"aeroelastic": {"converged", "iterations", "max_dtheta_deg", "wings": [{"wing", "tip_twist_deg",
+  "tip_deflection_m"}]}`; `--csv` columns `tip_twist_deg`, `tip_defl_m` (first elastic wing), `elastic_iter`;
+  `--strip-csv` columns `elastic_twist_deg`, `bend_defl_m`; `"elastic_file"` in the JSON.
+- GUI: span graph variables *Elastic twist (deg)*, *Bending deflection*; 3D strip overlay *Elastic twist*, *Bending deflection*.
+
+### Conventions and assumptions
+
+| Item | Convention | Cost if wrong |
+|---|---|---|
+| theta | rotation about the elastic axis, positive nose up (leading edge up), deg in outputs | sign of the effect; covered by tests |
+| Torsion moment | about the elastic axis, nose up > 0, same sign as flow5's Cm (body axes x aft, y right, z up: +My); Cm_c/4 from `SpanDistribs::m_CmC4` | sign of the Cm0 contribution |
+| x_ea default 0.35 c | ASSUMPTION (typical spar box) | magnitude of the twist; give it in the file |
+| Lift point | quarter chord of the strip | small: the strip Cm_c/4 carries the rest |
+| Span coordinate | planform length from the root (includes dihedral), clamp at y = 0 | small for wings with a centre section |
+| Force for bending | q S Cl (lift normal to the wind, taken normal to the planform) | cos(dihedral), cos(alpha) |
+| Twist in the solve | transpiration: rotation of the strip's free stream in the x-z plane at beta = 0 for the increment | small angles only (< 30 deg refused) |
+
+### Limitations
+
+- No bending-dihedral feedback: w is output only, the mesh is not deformed (no change of dihedral, effective
+  span or lateral derivatives).
+- No dynamic aeroelasticity (flutter), no inertia or gravity relief (no mass per span), no bending-torsion coupling of
+  swept wings (sweep twist from bending is not modelled).
+- Linear beam, root clamped (a fuselage is rigid), the elastic axis is a straight line at a fixed x/c.
+- T1, T2, T3 only, with the VLM, quad panel or uniform triangle methods; T4 to T8 and the linear triangle method are
+  refused by the CLI, and run rigid with a warning in the GUI. The stability derivatives (computed at each point) are
+  those of the rigid wing about the elastic equilibrium.
+- Thick panel methods: the twist increment of the RHS does not include the wake's Dirichlet term (as the viscous loop).
+- Not combined with the decambering (`decamber=1`) or the propeller slipstream (`prop=1`, `--props`): refused (CLI exit 2,
+  task aborted with a message), because their loops re-solve the panel system after the aeroelastic loop.
+
+### Validation
+
+`tests/lib`: `elasticBeamAnalytic` (uniform cantilever: theta(y) = m/GJ (L y - y^2/2) within 1e-12 rad, tip twist
+m L^2/(2 GJ); w(y) and the tip deflection f L^4/(8 EI) within 0.1 %; a GJ table vs a fine reference within 1e-5; strip
+torque signs; refusals), `elasticJsonReader` (format, defaults, refusals), `elasticCoupledWing` (fixture plane, T1,
+alpha 6 deg: option off with a model is bit-identical to no model; x_ea = 0.5 c: tip twists nose up and CL increases,
+monotonically less as GJ grows, twist ~ 1/GJ, GJ = 1e9 gives the rigid CL within 1e-6; x_ea = 0.1 c: nose-down twist
+and lower CL; a very soft wing with x_ea = 0.9 c diverges and the point is not stored; an unknown wing name stops the task).
+
+**Demo** (Evis copy, plane `Evis_Mk2_0.41`, polar `T2-TriUniform-ThinSurf`, `--threads 8`; ILLUSTRATIVE stiffness
+GJ = 20 N.m^2, EI = 50 N.m^2 constant, x_ea = 0.35 c on `Wing_1`; results/overnight/item15/):
+
+| alpha (deg) | CL rigid | CL elastic | Cm rigid | Cm elastic | V rigid (m/s) | V elastic (m/s) | tip twist (deg) | tip deflection (m) | iterations |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 | 0.8162 | 0.8147 | -0.0168 | -0.0168 | 11.830 | 11.841 | -0.035 | 0.0026 | 4 |
+| 8 | 1.1305 | 1.1304 | -0.0731 | -0.0731 | 10.052 | 10.052 | -0.002 | 0.0026 | 2 |
+
+The twist is small and nose down: with x_ea = 0.35 c the lift moment Cl (0.35 - 0.25) is nearly cancelled by the
+foil's negative Cm_c/4 (about -0.11 at alpha 8). Option off: `--csv` rows at alpha 0 and 4 byte-identical to the
+feature/cli baseline (same thread count).
+
 
 ## Conventions and assumptions
 
