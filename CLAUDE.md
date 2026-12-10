@@ -10,6 +10,8 @@ stability and control (T6/T7) features, and export options.
   public headers in `api/`). `flow5-io-lib/`: file I/O and serialization. `flow5-app/`: GUI.
 - Build/packaging: `docker/` (dev container), `packaging/` (per-OS scripts), `.github/workflows/build.yml`.
 - User docs for fork features: `meta/doc/` (e.g. `T7_stability_and_control.md`).
+- Headless CLI `flow5-cli` (branch `feature/cli`): `meta/doc/flow5-cli.md`. Build `./docker/dev.sh cli`, run
+  `scripts/flow5cli.sh -- <command>`; use it to inspect projects and run analyses instead of writing ad-hoc programs.
 - Test models: `projects/*.fl5` (owner's files, untracked).
 
 ## Commands

@@ -48,7 +48,7 @@ points or extra polars only. Keys and value ranges are those of `ViscExtOptions:
 | `lesp_crit` | number > 0 | 0.2 | 6 Stall diagnostics | no (flag threshold only) | with `diag=1` |
 | `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band | no for the nominal polar; adds two band polars | viscous T1 to T7 polars with XFoil on the fly; refused for interpolated, inviscid, LLT and external polars |
 | `tu` | percent > 0, or `tunnel` (0.05), `calm` (0.1), `thermal` (0.5), `propwash` (2) | 0.1 (`calm`) | 3 Ncrit/Tu band | no | with `ncrit_band=dlr` |
-| `prop` | bool; needs propellers (CLI `--props`, which also sets it) | 0 | 8 Propeller slipstream | yes | T1 to T5, quad or uniform-triangle panels, no vorton wake; not with `decamber`, `elastic`; not LLT |
+| `prop` | bool; needs propellers (CLI `--props`, which also sets it) | 0 | 8 Propeller slipstream (**experimental**) | yes | T1 to T5, quad or uniform-triangle panels, no vorton wake; not with `decamber`, `elastic`; not LLT |
 | `prop_forces` | bool, add thrust and torque to the forces | 0 | 8 Propeller slipstream | yes | with `prop=1` |
 | `bodybl` | bool | 0 | 9 Body BL | yes (fuselage drag) | viscous polars with *Include fuselage drag* |
 | `bodybl_xtr` | number 0 to 1; forced transition x/L, 0 = Michel's criterion | 0 | 9 Body BL | yes (with `bodybl=1`) | with `bodybl=1` |
@@ -109,7 +109,8 @@ so that swept wings (flying wings, sailplanes) are not looked up as if they were
   stays the streamwise Re).
 - Normal section: Re_n = Re cos(L); Cl_n = Cl / cos^2(L) (Cl-driven lookups); alpha_n = alpha_0n + (alpha - alpha_0) / cos(L)
   (alpha-driven lookups; alpha_0n is the zero-lift angle at Re_n); back-conversion Cl = Cl_n cos^2(L).
-- Cd = Cd_n (profile drag unscaled), XTrTop/XTrBot = values of the normal section. See the alternatives below.
+- Cd = Cd_n (profile drag unscaled), XTrTop/XTrBot = values of the normal section (owner decision 2026-12-10). See the
+  alternatives below.
 - |Lambda| < 1e-6 rad: the code path is skipped, the lookup is the uncorrected one (identity, no floating noise).
 - |Lambda| > 60 deg (`sweepcorrection::MAX_SWEEP_DEG`, ASSUMPTION): clamped to 60 deg, the strip's `Clamped` flag is set
   and a message is written to the task log.
@@ -141,7 +142,7 @@ Applying 1/cos L to Cl/(2 pi) directly would lower the lift by cos L even in the
 
 | Item | Choice | Alternative / risk |
 |---|---|---|
-| Cd | Cd = Cd_n (independence principle; friction based on the total velocity roughly unchanged). ASSUMPTION, owner decision pending | Cd_n cos L, or Cd_n cos^3 L (normal-velocity scaling: Cd c q_n^2/q^2 style); these reduce the profile drag of swept strips |
+| Cd | Cd = Cd_n (independence principle; friction based on the total velocity roughly unchanged). Owner decision 2026-12-10. Consequence: Cd_n is read at the lower Re_n, so CDv of swept strips rises (Evis: +7..9 %) | Cd_n cos L, or Cd_n cos^3 L (normal-velocity scaling: Cd c q_n^2/q^2 style); these reduce the profile drag of swept strips |
 | alpha_n | scales the angle from zero lift, alpha_0n at Re_n | alpha/cos L from the chord line: wrong at zero lift for cambered foils |
 | Clamp | 60 deg, ASSUMPTION | |
 | Cm, XCp (LLT) | normal-section values, not scaled | Cm_n cos^2 L would be the consistent scaling for Cm about the c/4 |
@@ -529,7 +530,9 @@ dCm = (eta - 1) Cm_tail, dCL = (eta - 1) CL_tail. With a downforce tail a lower 
 the static margin would drop (not computed, see T7 below). Without `tailwake_apply` all forces are those of upstream.
 **T7: not propagated.** The trim angle, the neutral point `x_np` and the stability derivatives/modes of a T7 point come from the
 unmodified stability analysis (T7 demo: alpha_trim and x_np identical with and without apply); only the stored forces of the point (CL, Cm, ...) are scaled.
-So the static margin is not changed by this option yet.
+So the static margin is not changed by this option. Owner decision 2026-12-10: kept so (eta_t is a post-hoc force scaling,
+not a re-solved circulation, so derivatives built on it would be inconsistent); a T7 run with `tailwake_apply` writes a
+warning to the task log.
 
 ### Assumptions and limitations
 
@@ -587,6 +590,13 @@ Unit tests of the A0 integral (flat plate, z = h x^2, symmetric parabola, NACA 2
 analytic 0.00449 rad), of the slope and Clmax on a synthetic polar mesh, and of force identity with `diag` on and off.
 
 ## 8 Propeller slipstream
+
+> **EXPERIMENTAL — not validated (owner decision 2026-12-10).** Use only for qualitative trends (where the slipstream
+> reaches, the sign of the effect on the wing loading). Do not use its CL, CD, Cm or trim for design, sizing or stability
+> decisions. Known problems: on Evis Cm rises with alpha (statically unstable), about half from the tail root inside an
+> undeflected jet and half from an unexplained swirl pressure couple on the elevator; CDi is invalid (`cdi_valid=false`);
+> the tube is straight (not deflected by the downwash) and the disk loading is uniform (no BEM). Every run with `prop=1`
+> writes an EXPERIMENTAL warning to the task log. Details: Assumptions and limitations below, `docs/overnight/assumptions.md` A19.
 
 Adds the slipstream of one or more propellers (actuator disks) to the onset flow of the panel analysis and re-solves the
 potential problem with it, so that the wing loading, the strip forces, the pressure moments and the viscous strip lookups see
