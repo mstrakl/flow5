@@ -2,7 +2,7 @@
 
 | # | Cost | Item | Assumption / workaround | Where | To decide |
 |---|---|---|---|---|---|
-| A1 | High | all | New options not stored in .fl5/polar; per-strip extension results runtime-only (lost on save/reload) | viscext.h | **Decided 2026-12-10: persist** (design pending owner OK) |
+| A1 | High | all | RESOLVED 2026-12-10 (6701aed..): options stored per plane polar and per-strip results with the opps, in a versioned fork block appended to the .fl5 (upstream ignores it) and in the polar XML | fl5forkblock.h, meta/doc/viscous_extensions.md "Storage" | — |
 | A2 | Med | 10 | ML-corrected LLT would need LLT in `run-polar` (currently refused) | roadmap | Allow LLT in CLI? |
 | A3 | Low | 16, 7 | viiflow licence not found; DUST licence only from project site | viscous_roadmap.md | Check before reuse |
 | A4 | Med | validation | UIUC coordinate .dat files have no explicit licence (polar data: free use with citation); committed in tests/data/validation/coords | tests/data/validation | Keep in repo? |

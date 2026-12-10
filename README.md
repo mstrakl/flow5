@@ -12,8 +12,9 @@ It is version 7 of the legacy project xflr5.
 - Clean the documentation
 
 # Viscous extensions (Axis fork)
-Opt-in corrections and diagnostics for viscous plane analyses; all off by default (results identical to upstream). Details, equations, assumptions and limits: [meta/doc/viscous_extensions.md](meta/doc/viscous_extensions.md). Set in the GUI (*Analysis* > *Viscous extensions...*) or on the command line:
+Opt-in corrections and diagnostics for viscous plane analyses; all off by default (results identical to upstream). Details, equations, assumptions and limits: [meta/doc/viscous_extensions.md](meta/doc/viscous_extensions.md). The options belong to each plane polar and are saved with the project and the per-strip results (a block appended to the .fl5 that upstream flow5 ignores) and in the polar XML. Set in the GUI (*Analysis* > *Viscous extensions...*, for the selected polar) or on the command line, on top of the polar's stored options:
 - `flow5-cli run-polar ... --ext key=value,...`: sweep, decamber, hysteresis, ncrit_band, tu, bl, tailwake, tailwake_apply, diag, lesp_crit, bodybl, bodybl_xtr, prop, prop_forces, elastic, surrogate
+- `--ext-clear`: ignore the options stored with the polar (all off, as upstream)
 - `--props <file.json>`: propeller slipstream (actuator disks)
 - `--elastic <structure.json>`: static aeroelastic twist
 - `--strip-csv <file.csv>`: per-strip results of the extensions
