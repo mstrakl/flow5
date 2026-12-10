@@ -36,6 +36,9 @@
 #include <node2d.h>
 #include <planepolar.h>
 #include <units.h>
+#include <viscext.h>
+#include <propjson.h>
+#include <elasticio.h>
 #include <xml_globals.h>
 
 
@@ -136,6 +139,20 @@ void XmlPlanePolarWriter::writeWPolarData(PlanePolar const *pPlPolar)
             writeTextElement("Viscous_Loop", pPlPolar->bViscousLoop() ? "true" : "false");
         }
         writeEndElement();
+
+        // Axis fork: the viscous extension options; written only if they differ from the defaults, so that plain polars are unchanged
+        if(pPlPolar->viscExt()!=ViscExtOptions())
+        {
+            ViscExtOptions const &ext = pPlPolar->viscExt();
+            writeStartElement("Viscous_Extensions");
+            {
+                writeComment("Axis fork: viscous extension options as key=value pairs; the propellers and the elastic model are JSON text");
+                writeTextElement("Options", QString::fromStdString(ext.toString()));
+                if(!ext.m_Props.empty()) writeTextElement("Propellers", QString::fromUtf8(propjson::toJson(ext.m_Props)));
+                if(!ext.m_Elastic.isEmpty()) writeTextElement("Elastic_Model", QString::fromUtf8(io::elasticModelToJson(ext.m_Elastic)));
+            }
+            writeEndElement();
+        }
 
         writeStartElement("Fuselage_Drag");
         {

@@ -46,6 +46,7 @@ class FL5IOLIB_EXPORT XmlPlanePolarReader : public XflXmlReader
         void readReferenceDimensions(double lengthunit, double areaunit);
 
         void readViscosity();
+        void readViscousExtensions();
         void readT7Options();
         void readAVLDrag();
 

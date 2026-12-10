@@ -520,6 +520,7 @@ class TestFlow5Lib : public QObject
         void planePolarXmlRefusesMalformedNumbers();
         void planePolarXmlEmptyOptionalElementKeepsDefault();
         void planePolarXmlOldFileLoadsWithDefaults();
+        void planePolarXmlViscousExtensions();
         void foilPolarXmlRoundTrip_data();
         void foilPolarXmlRoundTrip();
         void foilPolarXmlRefusals();
@@ -998,6 +999,70 @@ void TestFlow5Lib::planePolarXmlOldFileLoadsWithDefaults()
     QCOMPARE(pRead->AVLSpline().ctrlPointCount(), defaults.AVLSpline().ctrlPointCount());
     QCOMPARE(pRead->m_OperatingRange.at(2).ctrlMax(), 4.0);
     QCOMPARE(pRead->m_OperatingRange.at(3).ctrlMin(), defaults.m_OperatingRange.at(3).ctrlMin());  // no Phi range in old files
+}
+
+
+void TestFlow5Lib::planePolarXmlViscousExtensions()
+{
+    QTemporaryDir dir;
+    QString error;
+
+    // default options: no element, so that plain polars' files are unchanged
+    PlanePolar plain;
+    QString const plainPath = dir.filePath("plain.xml");
+    QVERIFY(writePlanePolarXml(plain, plainPath));
+    QFile plainFile(plainPath);
+    QVERIFY(plainFile.open(QIODevice::ReadOnly));
+    QVERIFY(!plainFile.readAll().contains("Viscous_Extensions"));
+
+    // several non-default keys, two propellers, one elastic wing
+    PlanePolar polar;
+    ViscExtOptions opts;
+    opts.m_bSweepCorrection = true;
+    opts.m_bTailWake        = true;
+    opts.m_LESPCrit         = 0.1234567;
+    opts.m_Tu_pct           = 0.0731;
+    opts.m_bPropSlipstream  = true;
+    opts.m_bAeroelastic     = true;
+    for(int i=0; i<2; i++)
+    {
+        PropDef p;
+        p.m_Name = i==0 ? "left" : "right";
+        p.m_Hub.set(-0.15, i==0 ? -0.5 : 0.5, 0.0);
+        p.m_Axis.set(-1.0, 0.0, 0.0);
+        p.m_Diameter_m = 0.3;
+        p.m_HubDiameter_m = 0.03;
+        p.m_Rotation = i==0 ? 1 : -1;
+        p.m_Thrust_N = 2.5 + i;
+        p.m_Torque_Nm = 0.1;
+        opts.m_Props.push_back(p);
+    }
+    QByteArray const json = R"({"wings": [{"name": "Main Wing", "x_ea_over_c": 0.4,
+                             "y_m": [0.0, 1.0], "GJ_Nm2": [20.0, 10.0], "EI_Nm2": 50.0}]})";
+    QVERIFY2(io::parseElasticModel(json, "test", opts.m_Elastic, error), qPrintable(error));
+    // m_Elastic.m_FilePath is not stored in the xml (the JSON carries none): parseElasticModel leaves it empty, as built here
+    QVERIFY(opts.m_Elastic.m_FilePath.empty());
+    polar.setViscExt(opts);
+
+    QString const path = dir.filePath("ext.xml");
+    QVERIFY(writePlanePolarXml(polar, path));
+    std::unique_ptr<PlanePolar> pRead(readPlanePolarXml(path, error));
+    QVERIFY2(pRead, qPrintable(error));
+    QVERIFY2(pRead->viscExt()==opts, pRead->viscExt().toString().c_str());
+    QCOMPARE(int(pRead->viscExt().m_Props.size()), 2);
+
+    // an old file without the element gives the defaults
+    std::unique_ptr<PlanePolar> pOld(readPlanePolarXml(writeTextFile(dir, "old.xml", oldPlanePolarXml("STABILITYPOLAR", "")), error));
+    QVERIFY2(pOld, qPrintable(error));
+    QVERIFY(pOld->viscExt()==ViscExtOptions());
+
+    // invalid content is reported, naming the element
+    QString const bad = "<Viscous_Extensions><Options>nosuchkey=1</Options></Viscous_Extensions>";
+    QVERIFY(!readPlanePolarXml(writeTextFile(dir, "bad.xml", oldPlanePolarXml("STABILITYPOLAR", bad)), error));
+    QVERIFY2(error.contains("Viscous_Extensions"), qPrintable(error));
+    QString const badProp = "<Viscous_Extensions><Propellers>{not json</Propellers></Viscous_Extensions>";
+    QVERIFY(!readPlanePolarXml(writeTextFile(dir, "badp.xml", oldPlanePolarXml("STABILITYPOLAR", badProp)), error));
+    QVERIFY2(error.contains("Propellers"), qPrintable(error));
 }
 
 

@@ -36,6 +36,9 @@
 #include <xmlplanepolarreader.h>
 #include <flow5-io.h>
 #include <xml_globals.h>
+#include <viscext.h>
+#include <propjson.h>
+#include <elasticio.h>
 
 
 XmlPlanePolarReader::XmlPlanePolarReader(QFile &file) : XflXmlReader(file)
@@ -216,6 +219,10 @@ void XmlPlanePolarReader::readWPolar(PlanePolar *pPlPolar, double lengthunit, do
         else if (name().compare(QString("Viscous_Analysis"), Qt::CaseInsensitive)==0)
         {
             readViscosity();
+        }
+        else if (name().compare(QString("Viscous_Extensions"), Qt::CaseInsensitive)==0)
+        {
+            readViscousExtensions();
         }
         else if (name().compare(QString("ExtraDrag"), Qt::CaseInsensitive)==0)
         {
@@ -536,6 +543,54 @@ void XmlPlanePolarReader::readOperatingRange(double velocityunit)
         else
             skipCurrentElement();
     }
+}
+
+
+// Axis fork: <Viscous_Extensions> with <Options> (key=value text), <Propellers> and <Elastic_Model> (JSON text)
+void XmlPlanePolarReader::readViscousExtensions()
+{
+    ViscExtOptions ext;
+    QString optionsText, propText, elasticText;
+    bool bOptions=false, bProps=false, bElastic=false;
+    while(!atEnd() && !hasError() && readNextStartElement())
+    {
+        if(name().compare(QString("Options"), Qt::CaseInsensitive)==0)
+        {
+            optionsText = readElementText().trimmed();
+            bOptions = true;
+        }
+        else if(name().compare(QString("Propellers"), Qt::CaseInsensitive)==0)
+        {
+            propText = readElementText();
+            bProps = true;
+        }
+        else if(name().compare(QString("Elastic_Model"), Qt::CaseInsensitive)==0)
+        {
+            elasticText = readElementText();
+            bElastic = true;
+        }
+        else skipCurrentElement();
+    }
+    if(hasError()) return;
+
+    std::string err;
+    if(bOptions && !ext.fromKeyValues(optionsText.toStdString(), err))
+    {
+        raiseError(QString("Invalid element <Viscous_Extensions>/<Options>: %1").arg(QString::fromStdString(err)));
+        return;
+    }
+    QString qerr;
+    if(bProps && !propjson::fromJson(propText.toUtf8(), ext.m_Props, qerr))
+    {
+        raiseError(QString("Invalid element <Viscous_Extensions>/<Propellers>: %1").arg(qerr));
+        return;
+    }
+    if(bElastic && !io::parseElasticModel(elasticText.toUtf8(), "<Elastic_Model> of the polar xml", ext.m_Elastic, qerr))
+    {
+        raiseError(QString("Invalid element <Viscous_Extensions>/<Elastic_Model>: %1").arg(qerr));
+        return;
+    }
+    m_pPlPolar->setViscExt(ext);
 }
 
 
