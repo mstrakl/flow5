@@ -1,41 +1,72 @@
 # Viscous extensions (opt-in)
 
-Optional corrections and diagnostics for the viscous plane analyses (VLM, panel and LLT methods) of the Axis fork.
-Every extension is **off by default**; with all of them off, the results are those of upstream flow5, bit for bit.
+Optional corrections and diagnostics for the viscous plane analyses (VLM, panel and LLT methods) of the Axis fork:
+sweep correction, two-mode decambering, Ncrit/Tu band, boundary layer visualisation, tail wake, stall diagnostics,
+propeller slipstream, body boundary layer, polar surrogate and static aeroelastic twist.
+
+- **Opt-in.** Every extension is off by default. With all of them off the results are those of upstream flow5, bit for
+  bit (verified: `results/overnight/identity/README.md`).
+- **Not stored in the .fl5 project or in the polar XML.** The options are application settings (GUI) or command line
+  options (CLI). A project computed with extensions on does not record which were used: keep the CLI JSON output, or
+  note the settings, with the results.
+- **Strip results are run-time only.** The per-strip results of the extensions (see below) are not saved with the
+  operating points; a reloaded project has none.
 
 ## How the options are set
 
-The options are application settings, not part of the analysis definition.
-
-- **GUI**: menu *Analysis* (plane module) → *Viscous extensions...*. The options apply to the analyses started
+- **GUI**: menu *Analysis* (plane module) -> *Viscous extensions...*. The options apply to the analyses started
   afterwards; they are saved with the application settings and restored at the next start.
   *Restore defaults* turns every extension off.
-- **CLI**: `flow5-cli run-polar ... --ext key=value[,key=value...]`. Without `--ext` every extension is off, whatever
-  the GUI settings are. The JSON output has an `"ext"` entry with all the options when at least one extension is on.
-
-| Key | Values | Default | Item |
-|---|---|---|---|
-| `sweep` | `1/0`, `true/false`, `on/off` | 0 | 1 Sweep correction |
-| `decamber` | integer: 0 = upstream virtual twist loop, 1 = two-mode decambering with Newton | 0 | 2 Decambering |
-| `hysteresis` | bool; CLI run-polar only: run the values up, then down on a copy "<polar> down" | 0 | 6 Hysteresis sweep (section 2) |
-| `bl` | bool | 0 | 4 BL visualisation |
-| `tailwake` | bool | 0 | 5 Tail wake, eta_t output only |
-| `tailwake_apply` | bool | 0 | 5 Tail wake, apply eta_t to the tail forces |
-| `diag` | bool | 0 | 6 Stall diagnostics |
-| `lesp_crit` | number > 0 | 0.2 | 6 Stall diagnostics |
-| `bodybl` | bool | 0 | 9 Body BL |
-| `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band |
-| `tu` | number in percent > 0, or `tunnel`, `calm`, `thermal`, `propwash` | 0.1 (`calm`) | 3 Ncrit/Tu band |
-| `prop` | bool; needs propellers (CLI `--props <file.json>`, which also sets it) | 0 | 8 Propeller slipstream |
-| `prop_forces` | bool | 0 | 8 Propeller slipstream, add thrust and torque to the forces |
-| `bodybl_xtr` | number 0 to 1 | 0 | 9 Body BL: forced transition x/L, 0 = Michel's criterion |
-| `elastic` | bool; needs the structure file (`--elastic <file.json>`, which also turns it on) | 0 | 15 Static aeroelastic twist |
-| `surrogate` | bool | 0 | 13 Polar surrogate: NeuralFoil where XFoil on the fly does not converge |
+- **CLI** (`flow5-cli run-polar`; `flow5-cli --help` lists all options):
+  - `--ext key=value[,key=value...]`: the options of the key table below. Without `--ext` every extension is off,
+    whatever the GUI settings are. The JSON output has an `"ext"` entry with all the options when at least one
+    extension is on.
+  - `--props <file.json>`: propellers of item 8; turns the slipstream on.
+  - `--elastic <structure.json>`: wing stiffness of item 15; turns the aeroelastic twist on.
+  - `--strip-csv <file.csv>`: one row per (point, wing, strip) with the span distribution and the extension columns.
+  - `--bl-csv <file.csv>`: the boundary layers captured with `bl=1` (item 4).
+  - `flow5-cli foil surrogate ...`: NeuralFoil polar of a foil, optionally against XFoil (item 13).
 
 An unknown key or an invalid value is refused with a message that names it and the allowed values (CLI exit code 2).
+Boolean values: `1/0`, `true/false`, `on/off`.
 
-**Not stored in the .fl5 project or in the polar XML.** A project computed with extensions on does not record which
-extensions were used: keep the CLI JSON output, or note the settings, with the results.
+### Key table
+
+Effect on results: yes = changes the forces, moments or drag of the stored operating points; no = output, extra
+points or extra polars only. Keys and value ranges are those of `ViscExtOptions::fromKeyValues`
+(`flow5-lib/objects3d/analysis3d/viscext.cpp`).
+
+| Key | Values | Default | Item | Effect on results | Compatible modes |
+|---|---|---|---|---|---|
+| `sweep` | bool | 0 | 1 Sweep correction | yes | viscous VLM/panel polars; LLT (library, GUI); the CLI run-polar refuses LLT polars |
+| `decamber` | integer 0 or 1: 0 = upstream virtual twist loop, 1 = two-mode decambering with Newton | 0 | 2 Decambering | yes | viscous T1, T2, T6 (T7 and others: not applied); not with `prop`, `elastic` |
+| `hysteresis` | bool; CLI run-polar only: values up, then down on a copy "<polar> down" | 0 | 2 Decambering (hysteresis sweep, listed as item 6) | no (extra points on the copy) | CLI only; meaningful with `decamber=1` |
+| `bl` | bool | 0 | 4 BL visualisation | no | viscous polars with XFoil on the fly; not LLT |
+| `tailwake` | bool, eta_t output only | 0 | 5 Tail wake | no | viscous analyses; not LLT |
+| `tailwake_apply` | bool, scale the elevator forces by eta_t; needs `tailwake=1` | 0 | 5 Tail wake | yes | as `tailwake` |
+| `diag` | bool | 0 | 6 Stall diagnostics | no | viscous polars (interpolated or XFoil on the fly); not LLT |
+| `lesp_crit` | number > 0 | 0.2 | 6 Stall diagnostics | no (flag threshold only) | with `diag=1` |
+| `ncrit_band` | `off`, `dlr` | `off` | 3 Ncrit/Tu band | no for the nominal polar; adds two band polars | viscous T1 to T7 polars with XFoil on the fly; refused for interpolated, inviscid, LLT and external polars |
+| `tu` | percent > 0, or `tunnel` (0.05), `calm` (0.1), `thermal` (0.5), `propwash` (2) | 0.1 (`calm`) | 3 Ncrit/Tu band | no | with `ncrit_band=dlr` |
+| `prop` | bool; needs propellers (CLI `--props`, which also sets it) | 0 | 8 Propeller slipstream | yes | T1 to T5, quad or uniform-triangle panels, no vorton wake; not with `decamber`, `elastic`; not LLT |
+| `prop_forces` | bool, add thrust and torque to the forces | 0 | 8 Propeller slipstream | yes | with `prop=1` |
+| `bodybl` | bool | 0 | 9 Body BL | yes (fuselage drag) | viscous polars with *Include fuselage drag* |
+| `bodybl_xtr` | number 0 to 1; forced transition x/L, 0 = Michel's criterion | 0 | 9 Body BL | yes (with `bodybl=1`) | with `bodybl=1` |
+| `elastic` | bool; needs the structure file (CLI `--elastic`, which also sets it) | 0 | 15 Static aeroelastic twist | yes | T1, T2, T3; VLM, quad panels, uniform triangles; not with `decamber`, `prop` |
+| `surrogate` | bool | 0 | 13 Polar surrogate | yes, only where XFoil on the fly does not converge on a strip | viscous polars with XFoil on the fly; not interpolated polars or LLT |
+
+Note: the `--ext` key list in the `flow5-cli` help text omits `bodybl_xtr`, `prop`, `prop_forces`, `elastic` and
+`surrogate`, which `fromKeyValues` accepts (the code is the reference).
+
+### Mutual exclusions
+
+| Combination | Refused by | Reason |
+|---|---|---|
+| `decamber=1` with `prop=1` / `--props` | `fromKeyValues` (when `prop` is a key), CLI run-polar (exit 2); the library task warns and does not decamber if both are set | both re-solve the linear system with their own onset field; the decambering's 3D evaluations ignore the slipstream |
+| `elastic=1` / `--elastic` with `decamber=1` or with `prop=1` / `--props` | CLI run-polar (exit 2); the task aborts with a message | their loops re-solve the panel system after the aeroelastic loop and would discard its twist |
+| `elastic=1` with T4 to T8 or the linear triangle method | CLI run-polar; GUI runs rigid with a warning | not implemented |
+| `ncrit_band=dlr` with interpolated, inviscid, LLT or external polars | CLI (exit 1), GUI (log message, polar run without the band) | the interpolated lookups ignore the foil polars' Ncrit |
+| `prop=1`/`prop_forces=1` without propellers, `elastic=1` without a structure file | CLI run-polar (exit 2) | no input |
 
 ## Per-strip results
 
@@ -131,9 +162,6 @@ Applying 1/cos L to Cl/(2 pi) directly would lower the lift by cos L even in the
 - Option off: `run-polar` T2 alpha 0, 4 CSV byte-identical with and without the code change (see the item report).
 
 ## 2 Decambering
-
-`decamber=1` cannot be combined with the propeller slipstream (`prop=1`, CLI `--props`): refused when parsing the
-options; the library does not apply the decambering (task warning) if both are set.
 
 Option `decamber` (CLI `--ext decamber=1`; GUI *Viscous extensions...*, *Viscous loop method: Two-mode decambering, Newton*).
 `decamber=0` (default): upstream virtual twist loop, results bit for bit those of upstream.
@@ -253,6 +281,7 @@ outside the polar mesh.
 - Results past the polar mesh are clamped (strip flag 1, count in the log and JSON `clamped_strips`).
 - Multiple solutions: only the four start guesses are tried; unstable branches are not searched for.
 - Not serialized: the decambering angles of a reloaded project are lost (as all extension results).
+- Not combined with the propeller slipstream or the aeroelastic twist (see the exclusion table).
 
 ### Validation
 
@@ -316,7 +345,9 @@ polar itself is not changed. The band polars are ordinary plane polars: they are
 polar graphs as two extra curves, and can be deleted like any other polar. A band polar of the same name is replaced:
 silently by the CLI (on its copy of the project, with a warning), after a question by the GUI.
 
-**CLI.** `run-polar ... --ext ncrit_band=dlr,tu=calm` (or `tu=0.07`):
+### CLI
+
+`run-polar ... --ext ncrit_band=dlr,tu=calm` (or `tu=0.07`):
 
 - JSON: an `"ncrit_band"` object (`tu_pct`, `tu_preset`, `ncrit_low`, `ncrit_nominal`, `ncrit_high`, `ncrit_mack_info`,
   `clamped`, the band polars with their stored point counts) and, per result point, `"band": {"ncrit": [lo, nom, hi],
@@ -327,13 +358,17 @@ silently by the CLI (on its copy of the project, with a warning), after a questi
 - The saved project holds the two band polars with their operating points.
 - Cost: three times the run time of the polar.
 
-**GUI.** *Analysis* → *Viscous extensions...* → *Ncrit / Tu band*: checkbox, preset combo (or custom), Tu in %, and
+### GUI
+
+*Analysis* → *Viscous extensions...* → *Ncrit / Tu band*: checkbox, preset combo (or custom), Tu in %, and
 the resulting Ncrit low/high (and Mack) shown live. With the band on, *Analyze* on a panel/VLM polar with on-the-fly
 XFoil runs the polar, then the two band polars one after the other, with the same operating points
 (`XPlane::prepareNcritBand`, `launchNextNcritBand`, flow5-app/modules/xplane/xplane_ncritband.cpp). Cancelling an
 analysis skips the band polars not yet run. The analysis window shows the log of the run in progress only.
 
-**Validation.** Lib tests: correlation values (Tu 0.07 % and 1 %, Mack at Tu 0.0007), presets, parsing, clamping,
+### Validation
+
+Lib tests: correlation values (Tu 0.07 % and 1 %, Mack at Tu 0.0007), presets, parsing, clamping,
 band polar copy. CLI test: refusals, `ncrit_band=off` CSV identical to a run without `--ext`, a band run of the fixture
 plane (on-the-fly, alpha 2 deg): finite and distinct CL/CD/Cm at the three Ncrit, CSV columns, band polars in the
 saved project. GUI test: dialog round trip and band label. The GUI analysis chain was not exercised interactively.
@@ -345,7 +380,9 @@ counts (1e-4), at alpha 0 / 4 / 8 deg: calm (8.31 / 11.18) -2.2 / -3.9 / -4.9 an
 (3.99 / 6.86) -2.4 / -13.8 / -9.6 and -5.0 / -10.1 / -12.8. CD is not monotonic in Ncrit here: at these Reynolds
 numbers (~6e4 to 2e5) a longer laminar run also means larger laminar separation bubbles.
 
-**Limitations.** Not for interpolated foil polars (see above). Each band run is a full analysis (no reuse of the
+### Limitations
+
+Not for interpolated foil polars (see above). Each band run is a full analysis (no reuse of the
 potential-flow solution). The low/high labels refer to Ncrit, not to the order of the CL/CD values. The correlations
 are for streamwise (Tollmien-Schlichting) transition in low-turbulence flow; they say nothing about bypass transition
 at high Tu (propeller wash), where the band is only indicative.
@@ -391,13 +428,17 @@ How it is read: `XFoilTask::setConvergedCallback()` is called after each converg
 `stripbl::fromXFoil()` reads the arrays as `XFoil::createXBL` and `XFoilTask::addXFoilData` index them. A strip whose
 XFoil point only converged through the fallback (interpolation in a Cl sweep) has no BL: the log lists it.
 
-**CLI**: `run-polar ... --ext bl=1 --strip-csv strips.csv` adds the columns `xtr_top, xsep_top, xreat_top,
+### CLI
+
+`run-polar ... --ext bl=1 --strip-csv strips.csv` adds the columns `xtr_top, xsep_top, xreat_top,
 bubble_len_top, xtr_bot, xsep_bot, xreat_bot, bubble_len_bot, theta_te, h_te` (x/c; -1 = none; empty when not
 captured). `--bl-csv bl.csv` writes the full arrays, one row per (point, wing, strip, side, station): columns
 `<variable>, wing, strip, side (top/bot), x, cf, h, dstar, theta, ue`. Without captured BL the file has only its
 header and the JSON has a warning.
 
-**GUI** (plane operating point, 3D view, *Display* tab):
+### GUI
+
+(plane operating point, 3D view, *Display* tab):
 
 - *Strip overlay* combo box: colours each strip, both sides, with a per-strip quantity, with a colour legend (name
   and unit). Entries: local sweep (deg), Re normal to c/4, 2D dCl/dalpha (1/deg), LESP, eta_t, Cl margin,
@@ -412,7 +453,7 @@ header and the JSON has a warning.
 - *Separation bubbles* check box: laminar separation lines (red) and reattachment lines (blue), across each strip,
   top and bottom; a bubble shows as a band between them.
 
-Limitations:
+### Limitations
 
 - XFoil's bubble lengths at low Re are typically 0.05c-0.10c shorter than measured (oil flow); the positions inherit
   this. Not validated against measurements here.
@@ -420,7 +461,9 @@ Limitations:
 - Run-time only: a reloaded project has no BL. Not available for interpolated polars or LLT.
 - No per-strip BL graph in the GUI yet; use `--bl-csv`.
 
-Validation: lib tests `stripBLFindBubble` (synthetic Cf), `stripBLBlend`, `blCaptureOnTheFly` (fixture plane,
+### Validation
+
+Lib tests `stripBLFindBubble` (synthetic Cf), `stripBLBlend`, `blCaptureOnTheFly` (fixture plane,
 10 m/s, alpha 4 deg: arrays non-empty, 0 <= xtr <= 1, 1.3 < H_TE < 10, bubble consistent with the sign of Cf,
 results identical with the option off); CLI test of the CSV headers; GUI tests (overlay with empty data;
 `stripOverlayScreenshots`: on an OpenGL platform the overlays and the bubble lines must change at least 5000 and
@@ -532,11 +575,15 @@ step are engineering choices (named constants in `stalldiag.h`). A0 uses the unf
 (flap deflection ignored) and the thin-airfoil Cl relation, so LESP is approximate for thick or strongly swept
 sections. The camber slope is piecewise constant (foil mid line points).
 
-Limitations: LLT is not covered (LLT stations are not the strips; the CLI refuses LLT). With XFoil on the fly, dCl/dalpha and
+### Limitations
+
+LLT is not covered (LLT stations are not the strips; the CLI refuses LLT). With XFoil on the fly, dCl/dalpha and
 the Cl margin are computed only if polars of the foils exist in the polar mesh, otherwise the log says so and they stay zero.
 The hysteresis sweep is not part of this item. The flags are in the span graph and CSV only, not coloured in the 3D view.
 
-Validation: unit tests of the A0 integral (flat plate, z = h x^2, symmetric parabola, NACA 2412 mean line against the
+### Validation
+
+Unit tests of the A0 integral (flat plate, z = h x^2, symmetric parabola, NACA 2412 mean line against the
 analytic 0.00449 rad), of the slope and Clmax on a synthetic polar mesh, and of force identity with `diag` on and off.
 
 ## 8 Propeller slipstream
@@ -781,7 +828,7 @@ junction; roughly halved with a good fillet). **ASSUMPTION: the coefficients are
 before use.** To use: compute D/q = CD_int t^2 (m^2) for each wing-body and tail-body junction and enter the sum as an
 Extra drag item of the polar (drag area in m^2 if the Extra drag dialog offers it, else CD = D/q / reference area).
 
-**Conventions and assumptions.**
+### Conventions and assumptions
 
 | ASSUMPTION | Cost if wrong |
 |---|---|
@@ -795,10 +842,14 @@ Extra drag item of the polar (drag area in m^2 if the Extra drag dialog offers i
 | Wing intersections: the fuselage mesh is used as meshed, slices through the wing root are not corrected; single closed body per fuselage (no twin booms) | low to medium |
 | Equation numbers of White not verified (sections cited) | none on results |
 
-**Limitations.** No wing-body interference on the BL; Ue is the potential value (no displacement effect); no heat or
+### Limitations
+
+No wing-body interference on the BL; Ue is the potential value (no displacement effect); no heat or
 roughness; Reynolds number from the polar's viscosity and the point's speed; the CoG moment arm is the fuselage CoG.
 
-**Validation** (`tests/lib`, `bodyBL*`): slicing of a spheroid mesh; flat-plate limit (constant radius, Ue = V): laminar Cf
+### Validation
+
+`tests/lib`, `bodyBL*`: slicing of a spheroid mesh; flat-plate limit (constant radius, Ue = V): laminar Cf
 vs Blasius 0.664/sqrt(Re_x) within 2 %, turbulent Cf vs 0.0592 Re_x^-0.2 within 10 %; prolate spheroid l/d = 5, Re = 1.5e7,
 frontal-area drag within a band around Hoerner's flat-plate x form-factor estimate; invalid input refused; option off:
 no result on the operating points.
@@ -846,11 +897,15 @@ two foils as upstream. Interpolated polars (polar mesh lookups) and LLT are not 
 - CLI `run-polar --ext surrogate=1`: each point has `"surrogate_strips": n` and a warning when n > 0; `--strip-csv`
   has the column `surrogate_conf` (empty when the extension is off, 0 on strips without surrogate).
 
-**Option**: key `surrogate` (bool, default 0); GUI *Viscous extensions...* group *Polar surrogate*. With 0, upstream
+### GUI and option
+
+Key `surrogate` (bool, default 0); GUI *Viscous extensions...* group *Polar surrogate*. With 0, upstream
 behaviour bit for bit (on the first unconverged point of a foil the retry loop stops and the point is discarded).
 With 1, all unconverged points of both foils are retried with XFoil before the surrogate is tried.
 
-**CLI comparison command**: `flow5-cli foil surrogate <project.fl5> --foil <name> --re <Re> --alpha <start> <end> <step>
+### CLI
+
+Comparison command: `flow5-cli foil surrogate <project.fl5> --foil <name> --re <Re> --alpha <start> <end> <step>
 [--ncrit n] [--xfoil] [--csv file]`: surrogate Cl, Cd, Cm, XTr and confidence per angle (free transition), the CST fit
 (weights, residuals) in `cst_fit`; `--xfoil` adds flow5's XFoil (`XFoilTask`, type 1 polar) at the same angles.
 
@@ -862,11 +917,14 @@ With 1, all unconverged points of both foils are retried with XFoil before the s
 | Nodes with x/c < 0 after normalisation | taken at x/c = 0 (AeroSandbox gives NaN) and counted in the log | small fit error |
 | Model size | "medium" (27k parameters) | larger models are more accurate (xxxlarge Cl MAE 0.012), 3-20x larger source |
 
-**Licence / attribution.** NeuralFoil: MIT licence, Copyright (c) 2023 Peter Sharpe; the licence text is in
-`neuralfoil_weights.cpp`. AeroSandbox (CST fit, normalisation), same author, MIT. The binary packages contain the
-weights: the MIT notice must ship with them; the packaging scripts do not yet add a third-party notices file (open).
+### Licence and attribution
 
-**Validation.**
+NeuralFoil: MIT licence, Copyright (c) 2023-2023 Peter Sharpe; the licence text is in `neuralfoil_weights.cpp` and in
+`THIRD_PARTY_NOTICES.md` (repository root), which the Linux, Windows and macOS packaging scripts copy into the packages.
+AeroSandbox (CST fit, normalisation), same author, MIT; its licence text is not yet in `THIRD_PARTY_NOTICES.md` (open).
+
+### Validation
+
 - Port vs the original NeuralFoil 0.3.3 (`tests/lib` `neuralFoilMatchesReference`, 4 foils x 17 cases): CST weights within
   1e-14 (test tolerance 1e-9), Cl, Cd, Cm, XTr within 4e-12 relative, confidence within 2.3e-7 relative (tolerance 1e-6).
 - CST fit residual (chord fractions): NACA 2412 (399 points) rms 3.9e-5, max 1.9e-4; SD7003 (61 points) rms 1.3e-4,
@@ -1021,26 +1079,32 @@ The twist is small and nose down: with x_ea = 0.35 c the lift moment Cl (0.35 - 
 foil's negative Cm_c/4 (about -0.11 at alpha 8). Option off: `--csv` rows at alpha 0 and 4 byte-identical to the
 feature/cli baseline (same thread count).
 
+## Conventions and assumptions (all items)
 
-## Conventions and assumptions
+Approved by the owner on 2026-12-09 unless marked ASSUMPTION; the item sections give the details and the cost if wrong.
 
-Approved by the owner on 2026-12-09; each item section gives the details when it is implemented.
+| Item | Quantity | Convention |
+|---|---|---|
+| all | Axes, units | Body axes: x aft, y right, z up; SI units, angles in deg in inputs and outputs; wind-axes CL/CD; Cl/Cm/Cn about the polar's CoG |
+| 1 | Sweep angle Lambda | Local quarter-chord sweep of the strip, in the plane of x and the spanwise direction, positive aft; \|Lambda\| used, clamped to 60 deg (ASSUMPTION) |
+| 1 | Simple sweep theory | Re_n = Re cos(Lambda), Cl_n = Cl / cos^2(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n (not scaled), Cm and XCp of the normal section not scaled; owner decision pending |
+| 2 | Decambering | delta1 = rotation of the whole strip chord, delta2 = flap aft of x_h/c = 0.8 (ASSUMPTION), both deg, positive = more lift; thin-airfoil two-mode form, papers not checked (ASSUMPTION); fins (\|n_z\| < 0.5) not decambered |
+| 2 | Effective angle | alpha_eff = alpha_0 + Cl_3D / a - delta1 - dCl/d(delta2) delta2 / (2 pi); alpha_0 = zero-lift angle of the attached branch |
+| 3 | Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu), Tu in percent (consistent with the tunnel values of Heintz and Scholz 2023) |
+| 3 | Ncrit from Tu (Mack) | Ncrit = -8.43 - 2.4 ln(Tu), Tu as a fraction; information only |
+| 3 | Band clamping, presets | Ncrit clamped to [0.5, 14] (ASSUMPTION: meaningful range of XFoil's Ncrit). Tu presets: wind tunnel 0.05 %, calm air 0.1 %, thermal 0.5 %, propeller wash 2 %. Nominal = the polar's own Ncrit |
+| 4 | BL quantities | Cf = tau_wall / (1/2 rho Qinf^2), free stream based as XFoil's BL plots; x as x/c along the chord line from the LE; arrays from stagnation point to TE |
+| 4 | Separation, reattachment | First Cf +/- crossing at or upstream of the transition station; next -/+ crossing; -1 = none |
+| 4 | Strips between two foils | Arrays of the nearer foil (tau < 0.5: A); scalars interpolated in tau |
+| 5 | eta_t | Tail dynamic pressure ratio q_tail / q_inf; output only unless `tailwake_apply=1`; Gaussian far wake, Schlichting constants from memory (ASSUMPTION) |
+| 6 | LESP_crit, flags | Critical leading edge suction parameter 0.2, settable (`lesp_crit`), case specific (ASSUMPTION); Cl margin threshold 0.1 and slope step 0.5 deg (engineering choices); dCl/dalpha per degree |
+| 8 | Propellers | `axis` = thrust direction ((-1,0,0) tractor); rotation +1 right-handed about the thrust axis; actuator disk, momentum theory, uniform loading, straight tube; swirl core 0.25 R (ASSUMPTION); strip Cl and Cd referred to q_inf; v_ratio = \|V_inf + v_prop\| / V_inf |
+| 9 | Body BL | Equivalent radius r = P / 2 pi; Michel transition or forced `bodybl_xtr`; Squire-Young at the tail station (r >= 5 % r_max); coefficients of Hoerner's interference drag quoted from memory (ASSUMPTION) |
+| 13 | Surrogate | NeuralFoil "medium"; confidence threshold 0.5 (ASSUMPTION), Cl check 1e-3; attached branch = rising Cl(alpha) crossing nearest the zero-lift angle |
+| 15 | Elastic twist | theta = rotation about the elastic axis, nose up positive, deg; torsion moment about the elastic axis nose up > 0 (same sign as Cm); x_ea default 0.35 c (ASSUMPTION); lift at c/4; cantilever clamped at y = 0 |
 
-| Quantity | Convention |
-|---|---|
-| Sweep angle Lambda | Local quarter-chord sweep, from the c/4 points of successive strips; degrees |
-| Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha_0n + (alpha - alpha_0) / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: Cd = Cd_n; alternatives and details in section 1 |
-| Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu). ASSUMPTION: Tu in %, to be checked against the paper with item 3 |
-| Simple sweep theory | Re_n = Re cos(Lambda), alpha_n = alpha / cos(Lambda), Cl = Cl_n cos^2(Lambda). ASSUMPTION: the scaling of Cd from the normal-section polar is not decided yet; documented with item 1 |
-| Ncrit from Tu (DLR) | Ncrit1 = 2.13 - 6.18 log10(Tu), Ncrit2 = 5 - 6.18 log10(Tu), Tu in %: consistent with the tunnel values of Heintz & Scholz 2023 (section 3) |
-| Ncrit band clamping | [0.5, 14]. ASSUMPTION: meaningful range of XFoil's Ncrit |
-| Ncrit from Tu (Mack) | Ncrit = -8.43 - 2.4 ln(Tu), Tu as a fraction |
-| Tu presets | wind tunnel 0.05 %, calm air 0.1 %, thermal 0.5 %, propeller wash 2 % |
-| Propeller axes | body axes x aft, y right, z up; `axis` = thrust direction ((-1,0,0) tractor); rotation +1 right-handed about the thrust axis |
-| Propeller slipstream | actuator disk, momentum theory, uniform loading; straight tube; strip Cl and Cd referred to q_inf; v_ratio = |V_inf + v_prop|/V_inf |
-| eta_t | Tail dynamic pressure ratio q_tail / q_inf; output only unless `tailwake_apply=1` |
-| LESP_crit | Critical leading edge suction parameter, default 0.2, settable (`lesp_crit`) |
-| dCl/dalpha 2D | Per degree |
-| BL Cf | tau_wall/(1/2 rho Qinf^2), free stream based, as XFoil's BL plots; x as x/c along the chord line from the LE |
-| Laminar separation / reattachment | First Cf +/- crossing at or upstream of the transition station / next -/+ crossing; -1 = none |
-| BL between two foils | Arrays of the nearer foil (tau<0.5: A); scalars interpolated in tau |
+### Differences found between sections and code (checked 2026-12-10)
+
+- The merged copies of this table disagreed on alpha_n (`alpha / cos(Lambda)` against `alpha_0n + (alpha - alpha_0) / cos(Lambda)`) and on whether Tu is in percent. The code and section 1 use the zero-lift form; section 3 settles on percent.
+- The `flow5-cli` help text lists fewer `--ext` keys than `fromKeyValues` accepts (see the key table).
+- Item 15 refuses `decamber=1` and `prop` (CLI and task); the item 2 section did not say so (now in the exclusion table).

@@ -11,6 +11,18 @@ It is version 7 of the legacy project xflr5.
 - Continue to clean the code and to improve the API 
 - Clean the documentation
 
+# Viscous extensions (Axis fork)
+Opt-in corrections and diagnostics for viscous plane analyses; all off by default (results identical to upstream). Details, equations, assumptions and limits: [meta/doc/viscous_extensions.md](meta/doc/viscous_extensions.md). Set in the GUI (*Analysis* > *Viscous extensions...*) or on the command line:
+- `flow5-cli run-polar ... --ext key=value,...`: sweep, decamber, hysteresis, ncrit_band, tu, bl, tailwake, tailwake_apply, diag, lesp_crit, bodybl, bodybl_xtr, prop, prop_forces, elastic, surrogate
+- `--props <file.json>`: propeller slipstream (actuator disks)
+- `--elastic <structure.json>`: static aeroelastic twist
+- `--strip-csv <file.csv>`: per-strip results of the extensions
+- `--bl-csv <file.csv>`: boundary layers captured with `--ext bl=1`
+- `flow5-cli foil surrogate <project.fl5> --foil <name> --re <Re> --alpha <start> <end> <step>`: NeuralFoil polar of a foil
+
+The NeuralFoil weights compiled into flow5-lib are MIT licensed; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+
 # Versioning
 The version is defined in one place only: `MAJOR_VERSION` and `MINOR_VERSION` in [flow5-lib/api/fl5core.h](flow5-lib/api/fl5core.h).
 

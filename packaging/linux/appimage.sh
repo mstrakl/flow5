@@ -23,6 +23,7 @@ mkdir -p "$DIST"
 install -Dm755 "$BUILD/flow5-app/flow5"          "$APPDIR/usr/bin/flow5"
 install -Dm644 "$ROOT/meta/res/flow5.png"        "$APPDIR/usr/share/icons/hicolor/128x128/apps/flow5.png"
 install -Dm644 "$ROOT/packaging/linux/flow5.desktop" "$APPDIR/usr/share/applications/flow5.desktop"
+install -Dm644 "$ROOT/THIRD_PARTY_NOTICES.md"    "$APPDIR/usr/share/doc/flow5/THIRD_PARTY_NOTICES.md"
 
 export LD_LIBRARY_PATH="$BUILD/XFoil-lib:$BUILD/flow5-lib:$BUILD/flow5-io-lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QMAKE="$QTDIR/bin/qmake"

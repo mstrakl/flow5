@@ -42,6 +42,7 @@ while :; do
 done
 
 cp "$ROOT/LICENSE" "$DEPLOY/LICENSE.txt"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$DEPLOY/THIRD_PARTY_NOTICES.md"
 
 # portable zip
 rm -f "$DIST"/flow5-*-win64*

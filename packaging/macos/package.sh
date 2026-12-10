@@ -23,6 +23,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE" "$DIST"
 cp -R "$BUILD/flow5-app/flow5.app" "$STAGE/"
 APP="$STAGE/flow5.app"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/THIRD_PARTY_NOTICES.md"
 
 # Qt frameworks + plugins, and every other non-system dylib (OpenCascade, gmsh and
 # their deps) into Contents/Frameworks, with load paths rewritten.
