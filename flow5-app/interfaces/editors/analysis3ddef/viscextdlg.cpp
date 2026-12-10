@@ -45,6 +45,7 @@
 
 #include <api/elasticio.h>
 #include <api/ncritband.h>
+#include <api/planepolar.h>
 #include <api/propjson.h>
 
 namespace
@@ -90,8 +91,8 @@ void ViscExtDlg::setupLayout()
     QVBoxLayout *pMainLayout = new QVBoxLayout;
     {
         QLabel *pIntro = new QLabel(tr("Opt-in extensions of the viscous plane analyses.\n"
-                                       "These are application settings: they apply to the analyses started afterwards "
-                                       "and are not stored in the project nor in the polar.\n"
+                                       "The options belong to the selected plane polar and are saved in the project. "
+                                       "The values of this dialog are also the defaults of the polars defined afterwards.\n"
                                        "The per-strip results they add are not saved with the operating points."));
         pIntro->setWordWrap(true);
 
@@ -604,6 +605,15 @@ void ViscExtDlg::applyOptions(ViscExtOptions const &opts)
 ViscExtOptions const &ViscExtDlg::currentOptions()
 {
     return s_LastOptions;
+}
+
+
+bool ViscExtDlg::applyDefaultsTo(PlanePolar *pPolar)
+{
+    if(!pPolar) return false;
+    // always set: the polar definition dialogs copy their static polar, which may carry the options of the last edited polar
+    pPolar->setViscExt(s_LastOptions);
+    return s_LastOptions!=ViscExtOptions();
 }
 
 

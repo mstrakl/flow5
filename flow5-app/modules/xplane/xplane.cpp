@@ -1970,6 +1970,10 @@ void XPlane::onDefineT6Polar()
 
         pNewControlPolar->duplicateSpec(&T6PolarDlg::staticWPolar());
 
+        // a polar defined by the user starts with the last used viscous extension options
+        if(ViscExtDlg::applyDefaultsTo(pNewControlPolar))
+            displayMessage(tr("New polar %1: viscous extension options %2 (last used; change them in the viscous extensions dialog)\n").arg(QString::fromStdString(pNewControlPolar->name()), QString::fromStdString(pNewControlPolar->viscExt().toString())), false, false);
+
         pNewControlPolar->setLineWidth(m_pCurPlane->theStyle().m_Width);
         pNewControlPolar->setLineStipple(m_pCurPlane->theStyle().m_Stipple);
         pNewControlPolar->setPointStyle(Line::NOSYMBOL);
@@ -2023,6 +2027,9 @@ void XPlane::onDefineT123578Polar()
         Objects3d::setPlanePolarColor(m_pCurPlane, pNewWPolar, xfl::darkFactor());
         pNewWPolar->setPlaneName(m_pCurPlane->name());
         pNewWPolar->setName(wpDlg.staticWPolar().name());
+        // a polar defined by the user starts with the last used viscous extension options
+        if(ViscExtDlg::applyDefaultsTo(pNewWPolar))
+            displayMessage(tr("New polar %1: viscous extension options %2 (last used; change them in the viscous extensions dialog)\n").arg(QString::fromStdString(pNewWPolar->name()), QString::fromStdString(pNewWPolar->viscExt().toString())), false, false);
 
         double refarea=0.0;
         if(pNewWPolar->referenceDim()==xfl::PLANFORM)
@@ -2085,6 +2092,9 @@ void XPlane::onDefineT7Polar()
         Objects3d::setPlanePolarColor(m_pCurPlane, pNewWPolar, xfl::darkFactor());
         pNewWPolar->setPlaneName(m_pCurPlane->name());
         pNewWPolar->setName(wpDlg.staticWPolar().name());
+        // a polar defined by the user starts with the last used viscous extension options
+        if(ViscExtDlg::applyDefaultsTo(pNewWPolar))
+            displayMessage(tr("New polar %1: viscous extension options %2 (last used; change them in the viscous extensions dialog)\n").arg(QString::fromStdString(pNewWPolar->name()), QString::fromStdString(pNewWPolar->viscExt().toString())), false, false);
 
         double refarea=0.0;
         if(pNewWPolar->referenceDim()==xfl::PLANFORM)

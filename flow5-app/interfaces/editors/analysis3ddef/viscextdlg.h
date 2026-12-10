@@ -28,6 +28,7 @@
 
 #include <api/viscext.h>
 
+class PlanePolar;
 class QAbstractButton;
 class QCheckBox;
 class QComboBox;
@@ -43,7 +44,7 @@ class QLineEdit;
  * Settings of the opt-in viscous extensions (meta/doc/viscous_extensions.md).
  * The options belong to each plane polar (PlanePolar::viscExt(), stored in the .fl5 project). The dialog keeps the last
  * used options as an application setting; MainFrame::onViscExtSettings() applies them to the current plane polar.
- * M3 (planned): the dialog edits the options of the current polar and the new polars take the last used options.
+ * New polars defined by the user take the last used options (applyDefaultsTo()).
  */
 class ViscExtDlg : public QDialog
 {
@@ -65,6 +66,9 @@ class ViscExtDlg : public QDialog
         /** sets the last used options, saved in the application settings */
         static void applyOptions(ViscExtOptions const &opts);
         static ViscExtOptions const &currentOptions();
+
+        /** gives a newly defined polar the last used options; returns true if they differ from the defaults (caller logs it) */
+        static bool applyDefaultsTo(PlanePolar *pPolar);
 
         static void loadSettings(QSettings &settings);
         static void saveSettings(QSettings &settings);

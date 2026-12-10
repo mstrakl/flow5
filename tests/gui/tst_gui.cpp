@@ -541,6 +541,21 @@ void TestGui::viscExtDlgRoundTripsOptions()
     QCOMPARE(PlaneOpp::variableName(19), std::string("Circulation"));
     QCOMPARE(PlaneOpp::variableName(20), std::string("Local sweep (deg)"));
 
+    // new polars defined by the user take the last used options; all off leaves the polar untouched
+    {
+        PlanePolar polar;
+        ViscExtDlg::applyOptions(ViscExtOptions());
+        QVERIFY(!ViscExtDlg::applyDefaultsTo(&polar));
+        QVERIFY(polar.viscExt()==ViscExtOptions());
+        ViscExtDlg::applyOptions(opts);
+        QVERIFY(ViscExtDlg::applyDefaultsTo(&polar));
+        QVERIFY(polar.viscExt()==opts);
+        QVERIFY(!ViscExtDlg::applyDefaultsTo(nullptr));
+        // a polar carrying other options (as the definition dialogs' static polar can) gets the last used ones, also all off
+        ViscExtDlg::applyOptions(ViscExtOptions());
+        QVERIFY(!ViscExtDlg::applyDefaultsTo(&polar));
+        QVERIFY(polar.viscExt()==ViscExtOptions());
+    }
     ViscExtDlg::applyOptions(saved);
 }
 
