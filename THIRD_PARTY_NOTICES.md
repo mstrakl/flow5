@@ -9,7 +9,7 @@ Components of flow5 (Axis fork) that carry their own licence terms in addition t
 converted from float32 without change. They are compiled into every binary package of flow5 and used by the polar
 surrogate (viscous extension 13, `flow5-lib/objects2d/analysis2d/neuralfoil.cpp`). The inference code and the CST
 (Kulfan) fit are a C++ port of NeuralFoil and of the corresponding AeroSandbox functions (same author, MIT licence;
-its licence text is not reproduced here yet).
+its licence text follows below).
 
 Reference: P. D. Sharpe and R. J. Hansman, "NeuralFoil: an airfoil aerodynamics analysis tool using
 physics-informed machine learning", arXiv 2503.16323.
@@ -48,3 +48,31 @@ Terms (from the UIUC archives, README0N.TXT): the data are copyrighted but free 
 volume is cited and the UIUC Low-Speed Airfoil Test program is stated. Each CSV carries the citation, URL and
 conditions in its header; see `tests/data/validation/README.md`. The archives state that the coordinate files are
 not covered by the GPL; no explicit licence was found for them.
+
+## AeroSandbox (CST/Kulfan fit, ported)
+
+Source: https://github.com/peterdsharpe/AeroSandbox (LICENSE.txt, fetched 2026-12-10).
+
+```
+MIT License
+
+Copyright (c) 2019-2023 Peter Sharpe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
